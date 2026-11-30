@@ -10,7 +10,7 @@
  *
  * Editor leftovers are dropped on the way in: Inkscape/Sodipodi tags and attributes (and -inkscape-* style
  * properties), <metadata>, <title>, scripts and event handlers. Files over MAX_BYTES (none by default) keep their
- * `imageUrl` and no `svg`. Safe to run again: entries that already have `svg` are skipped.
+ * `imageUrl` and no `svg`. Paths with `nan` coordinates are repaired (see repairNan). Safe to run again: entries that already have `svg` are skipped.
  *
  * Usage: node scripts/inline-illustration-svgs.js   (then restart the backend so it reloads data/)
  */
@@ -70,7 +70,80 @@ function inlineParts(file) {
     .replace(/-inkscape-[\w-]+:[^;"']*;?/g, '')
     .replace(/\n\s*\n/g, '\n')
     .trim();
-  return svg ? { svg, viewBox: viewBox.trim().replace(/\s+/g, ' ') } : null;
+  return svg ? { svg: repairNan(svg), viewBox: viewBox.trim().replace(/\s+/g, ' ') } : null;
+}
+
+/**
+ * Some source files (a few Flowbite and Bioicons exports) have paths with `nan` coordinates, e.g.
+ * `L-nan -nan` or `C-nan -nan -nan -nan 402.7 135.4`. A browser stops drawing a path at the first bad number, so
+ * the rest of that shape went missing (on motvin.com too, back when these were <img>). Repaired in place:
+ * - a line to nan is dropped (it led nowhere);
+ * - a curve whose control points are nan but whose end point is known is redrawn as a quarter arc between the two
+ *   end points, bulging outward (these are the quarter circles of round shapes), or a straight line when the two
+ *   points share an x or y.
+ * Only absolute commands occur in the affected paths; anything else with nan left in it is dropped from the path.
+ */
+function repairNan(svg) {
+  return svg.replace(/(\sd=")([^"]*)"/g, (match, lead, d) => (/nan/i.test(d) ? `${lead}${repairPath(d)}"` : match));
+}
+
+function repairPath(path) {
+  // Marked first: the letters of "nan" would otherwise read as commands (the "a" as an arc).
+  const d = path.replace(/-?nan/gi, '#');
+  const commands = [...d.matchAll(/([MLHVCSQTAZ])([^MLHVCSQTAZ]*)/gi)].map(([, op, args]) => ({
+    op,
+    args: args.trim() ? args.trim().split(/[\s,]+|(?=-)(?<![eE])/).filter(Boolean) : [],
+  }));
+  // Each subpath's direction (clockwise or not, from its known points), so a rebuilt arc bulges outward.
+  const subpaths = [];
+  let points = [];
+  let at = [0, 0];
+  for (const command of commands) {
+    const nums = command.args.map(Number);
+    if (command.op === 'M') {
+      if (points.length) subpaths.push(points);
+      points = [];
+    }
+    if (/^[MLCSQTA]$/.test(command.op) && nums.length >= 2 && Number.isFinite(nums[nums.length - 2]) && Number.isFinite(nums[nums.length - 1])) {
+      at = [nums[nums.length - 2], nums[nums.length - 1]];
+    } else if (command.op === 'H' && Number.isFinite(nums[0])) at = [nums[0], at[1]];
+    else if (command.op === 'V' && Number.isFinite(nums[0])) at = [at[0], nums[0]];
+    points.push(at);
+    command.subpath = subpaths.length;
+  }
+  subpaths.push(points);
+  const clockwise = subpaths.map((pts) => {
+    let area = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      area += x1 * y2 - x2 * y1;
+    }
+    return area >= 0; // y points down in SVG, so a positive area runs clockwise
+  });
+
+  const out = [];
+  at = [0, 0];
+  for (const command of commands) {
+    const hasNan = command.args.some((arg) => arg.includes('#'));
+    const nums = command.args.map(Number);
+    if (!hasNan) {
+      out.push(command.op + command.args.join(' '));
+      if (/^[MLCSQTA]$/.test(command.op) && nums.length >= 2) at = [nums[nums.length - 2], nums[nums.length - 1]];
+      else if (command.op === 'H') at = [nums[0], at[1]];
+      else if (command.op === 'V') at = [at[0], nums[0]];
+      continue;
+    }
+    const end = nums.slice(-2);
+    if (command.op === 'C' && end.every(Number.isFinite)) {
+      const rx = Math.round(Math.abs(end[0] - at[0]) * 1000) / 1000;
+      const ry = Math.round(Math.abs(end[1] - at[1]) * 1000) / 1000;
+      out.push(rx && ry ? `A${rx} ${ry} 0 0 ${clockwise[command.subpath] ? 1 : 0} ${end[0]} ${end[1]}` : `L${end[0]} ${end[1]}`);
+      at = end;
+    }
+    // A line (or anything else) to nan: dropped.
+  }
+  return out.join('');
 }
 
 async function inlineCollection(file) {
@@ -78,7 +151,18 @@ async function inlineCollection(file) {
   const todo = items.filter((item) => !item.svg && item.imageUrl);
   const name = path.basename(path.dirname(file));
   console.log(`${name}: ${items.length} entries, ${todo.length} to inline`);
-  if (!todo.length) return 0;
+  // Drawings stored before the nan repair existed get it too.
+  let repaired = 0;
+  for (const item of items) {
+    if (!item.svg || !/\sd="[^"]*nan/i.test(item.svg)) continue;
+    item.svg = repairNan(item.svg);
+    repaired += 1;
+  }
+  if (repaired) console.log(`  repaired nan coordinates in ${repaired}`);
+  if (!todo.length) {
+    if (repaired) fs.writeFileSync(file, `${JSON.stringify(items, null, 2)}\n`);
+    return 0;
+  }
   const failed = [];
   const tooBig = [];
   let done = 0;
