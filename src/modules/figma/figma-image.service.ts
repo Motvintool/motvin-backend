@@ -70,17 +70,43 @@ export class FigmaImageService {
     const cached = this.cache.get(key);
     if (cached) return cached;
 
-    const absolute = await this.loader.resolveServableFile(`screens/${screen.file}`);
-    if (!absolute) return null;
-
     const top = index * PART_HEIGHT;
-    const buffer = await sharp(absolute, { limitInputPixels: false })
-      // Exactly the size the plugin was told, so the parts line up.
-      .resize({ width: shape.width, height: shape.height, fit: 'fill' })
-      .extract({ left: 0, top, width: shape.width, height: Math.min(PART_HEIGHT, shape.height - top) })
-      // 4:4:4 keeps small UI text crisp, which the default chroma halving blurs.
-      .jpeg({ quality: 90, chromaSubsampling: '4:4:4', mozjpeg: true })
-      .toBuffer();
+    const stripHeight = Math.min(PART_HEIGHT, shape.height - top);
+    const pageParts = (screen as { parts?: { file: string; width: number; height: number }[] }).parts;
+    let strip: ReturnType<typeof sharp>;
+    if (pageParts && pageParts.length > 1) {
+      // A website page saved in parts (taller than WebP holds): this strip is cut from whichever parts it crosses,
+      // each sized to the plugin's width, so the strips line up as one page.
+      const ratio = shape.width / (screen.width || shape.width);
+      const pieces: { input: Buffer; left: number; top: number }[] = [];
+      let y = 0;
+      for (const part of pageParts) {
+        const h = Math.round(part.height * ratio);
+        const from = Math.max(top, y);
+        const to = Math.min(top + stripHeight, y + h);
+        if (to > from) {
+          const abs = await this.loader.resolveServableFile(`screens/${part.file}`);
+          if (!abs) return null;
+          const input = await sharp(abs, { limitInputPixels: false })
+            .resize({ width: shape.width, height: h, fit: 'fill' })
+            .extract({ left: 0, top: from - y, width: shape.width, height: to - from })
+            .png()
+            .toBuffer();
+          pieces.push({ input, left: 0, top: from - top });
+        }
+        y += h;
+      }
+      strip = sharp({ create: { width: shape.width, height: stripHeight, channels: 3, background: '#ffffff' } }).composite(pieces);
+    } else {
+      const absolute = await this.loader.resolveServableFile(`screens/${screen.file}`);
+      if (!absolute) return null;
+      strip = sharp(absolute, { limitInputPixels: false })
+        // Exactly the size the plugin was told, so the parts line up.
+        .resize({ width: shape.width, height: shape.height, fit: 'fill' })
+        .extract({ left: 0, top, width: shape.width, height: stripHeight });
+    }
+    // 4:4:4 keeps small UI text crisp, which the default chroma halving blurs.
+    const buffer = await strip.jpeg({ quality: 90, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer();
     this.cache.set(key, buffer);
     return buffer;
   }

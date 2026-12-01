@@ -285,6 +285,11 @@ export class LoaderService implements OnModuleInit {
       if (abs.startsWith(screensRoot + sep)) {
         this.servableFiles.set(`screens/${screen.file}`, abs);
       }
+      // A long website page's other parts are served with it.
+      for (const part of (screen as { parts?: { file: string }[] }).parts ?? []) {
+        const partAbs = resolve(join(screensRoot, part.file));
+        if (partAbs.startsWith(screensRoot + sep)) this.servableFiles.set(`screens/${part.file}`, partAbs);
+      }
     }
     const storeRoot = resolve(join(this.root, STORE_DIR_NAME));
     for (const app of this.manifest.apps) {

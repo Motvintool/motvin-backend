@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from 'fs';
-import { basename, extname, join } from 'path';
+import { basename, dirname, extname, join } from 'path';
 
 // Sites (websites) are kept under screens/site: whole pages and their sections, never app screens.
 export const PLATFORMS = ['ios', 'webapp', 'site'] as const;
@@ -602,6 +602,16 @@ function siteFacts(sidecar: Record<string, any>, platform: string, appId: string
 export const SITE_PAGE_FOLDERS = ['pages', 'sections'];
 const PAGE_FOLDER_RE = new RegExp(`(^|/)(${SITE_PAGE_FOLDERS.join('|')})/[^/]+/([^/]+)$`);
 
+/** A page part's size, or null when it cannot be read. */
+function readDimensionsSafeForParts(file: string): { width: number; height: number } | null {
+  try {
+    const d = readDimensions(file);
+    return d && d.width && d.height ? d : null;
+  } catch {
+    return null;
+  }
+}
+
 export function screenIdFor(platform: string, appId: string, file: string): string {
   // A page's folder is only for finding it in Finder: `pages/Home/1` keeps the id of `pages/1`, `sections/Home/1-1`
   // that of `sections/1-1`, so renaming or moving a page's folder never changes an id, a link or a save.
@@ -690,6 +700,8 @@ export function buildInspirationsManifest(root: string): BuildReport {
         // legacy bucket).
         const { file, bucketRelFile, bucketRoot } = entry;
         const base = basename(bucketRelFile, extname(bucketRelFile));
+        // A long website page's other parts ("7.part2.webp") belong to its page (read from its sidecar below).
+        if (platform === 'site' && /\.part\d+$/.test(base)) continue;
         // `onboarding/1.png` → flow "onboarding". A loose file has no flow.
         const flowFolder = bucketRelFile.includes('/') ? bucketRelFile.split('/')[0] : null;
         const id = screenIdFor(platform, appId, file);
@@ -711,6 +723,25 @@ export function buildInspirationsManifest(root: string): BuildReport {
         // is one.
         const sidecarPath = join(bucketRoot, `${bucketRelFile.slice(0, bucketRelFile.length - extname(bucketRelFile).length)}.json`);
         const sidecar = readJson<any>(sidecarPath, {});
+        // A website page taller than WebP holds is saved in parts, top to bottom: the screen is the whole page
+        // (its height is all the parts'), and `parts` lists each picture for the viewer to stack.
+        let parts: { file: string; url: string; width: number; height: number }[] | undefined;
+        if (platform === 'site' && Array.isArray(sidecar.parts) && sidecar.parts.length) {
+          const folder = file.slice(0, file.length - basename(file).length);
+          const list = [{ name: basename(file), abs }, ...sidecar.parts.filter((f: unknown) => typeof f === 'string' && /^[^/\\]+$/.test(f as string)).map((f: string) => ({ name: f, abs: join(dirname(abs), f) }))];
+          const read = list.map((p) => ({ ...p, dims: existsSync(p.abs) ? readDimensionsSafeForParts(p.abs) : null }));
+          const missing = read.filter((p) => !p.dims).map((p) => p.name);
+          if (missing.length) problems.push(`${platform}/${appId}/${file}: page parts missing or unreadable: ${missing.join(', ')}`);
+          else {
+            parts = read.map((p) => ({
+              file: `${platform}/${appId}/${folder}${p.name}`,
+              url: `/api/inspirations/screens/${platform}/${appId}/${`${folder}${p.name}`.split('/').map(encodeURIComponent).join('/')}?v=${Math.floor(statSync(p.abs).mtimeMs / 1000).toString(36)}`,
+              width: p.dims!.width,
+              height: p.dims!.height,
+            }));
+            dimensions = { width: dimensions.width, height: parts.reduce((n, p) => n + p.height, 0) };
+          }
+        }
         // A legacy screen's OWN recorded capture date decides its version
         // when it has one — falling back to the app's single source record
         // only when it doesn't — so a later ingest overwriting that shared
@@ -803,6 +834,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
             width: dimensions.width,
             height: dimensions.height,
             bytes: statSync(abs).size,
+            ...(parts ? { parts } : {}),
             platform,
             screenType,
             // Every type the screen is, the main one first — what filters and patterns match on.

@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { currentVersionId, dayLabel, listAppScreenFiles, localDateString, screenIdFor } from './manifest.builder';
+import { buildInspirationsManifest, currentVersionId, dayLabel, listAppScreenFiles, localDateString, screenIdFor } from './manifest.builder';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const sharp = require('sharp');
+import { readFileSync } from 'fs';
 
 /**
  * `localDateString` exists specifically because `toISOString()` reports UTC,
@@ -64,6 +67,33 @@ describe('a website\'s sections in a folder per page', () => {
       expect(screenIdFor('ios', 'x', 'onboarding/1.png')).toBe('x-ios-onboarding-1');
     } finally {
       rmSync(app, { recursive: true, force: true });
+    }
+  });
+});
+
+
+describe('a website page too tall for one WebP', () => {
+  it('is one page made of its parts, its height all of theirs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lib-'));
+    try {
+      writeFileSync(join(root, 'apps.json'), JSON.stringify({ apps: [{ id: 'acme', name: 'Acme', industry: 'saas' }] }));
+      writeFileSync(join(root, 'sources.json'), JSON.stringify({ sources: { acme: { status: 'approved', capturedAt: '2026-12-01' } } }));
+      const page = join(root, 'screens', 'site', 'acme', 'versions', '2026-12-01', 'pages', 'Vision Pro');
+      mkdirSync(page, { recursive: true });
+      const picture = (h: number) => sharp({ create: { width: 40, height: h, channels: 3, background: '#4060ff' } }).webp().toBuffer();
+      writeFileSync(join(page, '7.webp'), await picture(300));
+      writeFileSync(join(page, '7.part2.webp'), await picture(200));
+      writeFileSync(join(page, '7.json'), JSON.stringify({ name: 'Vision Pro', kind: 'page', pageType: 'product', parts: ['7.part2.webp'] }));
+      buildInspirationsManifest(root);
+      const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf-8'));
+      const screens = manifest.screens.filter((s: any) => s.appId === 'acme');
+      expect(screens).toHaveLength(1);
+      expect(screens[0].id).toBe('acme-site-versions-2026-12-01-pages-7');
+      expect(screens[0].height).toBe(500);
+      expect(screens[0].parts.map((p: any) => p.height)).toEqual([300, 200]);
+      expect(screens[0].parts[1].url).toContain('/pages/Vision%20Pro/7.part2.webp');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
