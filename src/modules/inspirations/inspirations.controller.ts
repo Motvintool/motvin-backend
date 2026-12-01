@@ -12,6 +12,7 @@ import { rename, stat } from 'fs/promises';
 import { dirname, extname, join } from 'path';
 import { appCardScreens } from './app-cards';
 import { InspirationsService } from './inspirations.service';
+import { screenIdFor } from './manifest.builder';
 import { InspirationScreen, LoaderService } from './loader.service';
 
 const sharp: typeof import('sharp').default = require('sharp');
@@ -329,6 +330,26 @@ export class InspirationsController {
     return this.sendFile(`screens/${platform}/${app}/versions/${version}/${flow}/${file}`, file, download === '1', reply, cover === '1');
   }
 
+  /**
+   * GET /api/inspirations/screens/:platform/:app/versions/:version/:group/:page/:file — a website's page or
+   * section inside its page's folder (`pages/Home/1.webp`, `sections/Home/1-1.webp`). Only published files are
+   * served, so any other path is a 404.
+   */
+  @Get('screens/:platform/:app/versions/:version/:group/:page/:file')
+  async getVersionedPageFolderFile(
+    @Param('platform') platform: string,
+    @Param('app') app: string,
+    @Param('version') version: string,
+    @Param('group') group: string,
+    @Param('page') page: string,
+    @Param('file') file: string,
+    @Query('download') download: string,
+    @Query('cover') cover: string,
+    @Res() reply: FastifyReply,
+  ) {
+    return this.sendFile(`screens/${platform}/${app}/versions/${version}/${group}/${page}/${file}`, file, download === '1', reply, cover === '1');
+  }
+
   // GET /api/inspirations/store/:platform/:app/:date/:file
   @Get('store/:platform/:app/:date/:file')
   async getStoreFile(
@@ -360,7 +381,7 @@ export class InspirationsController {
     }
     // A website's whole page, for a card: only its top, as the card shows it. The page itself can be 16,000 px
     // tall; sent whole, every card that shows it makes the grid lag.
-    if (cover && !asDownload && /^screens\/site\/[^/]+\/versions\/[^/]+\/pages\/[^/]+$/.test(key)) {
+    if (cover && !asDownload && /^screens\/site\/[^/]+\/versions\/[^/]+\/pages\/(?:[^/]+\/)?[^/]+$/.test(key)) {
       absolute = (await pageCover(absolute).catch(() => null)) ?? absolute;
     }
 
@@ -406,9 +427,7 @@ export class InspirationsController {
     const parts = key.split('/');
     if (parts.length < 4) return null;
     const [, platform, app, ...rest] = parts;
-    const file = rest.join('/');
-    const base = file.replace(/\.[^.]+$/, '').split('/').join('-');
-    return `${app}-${platform}-${base}`;
+    return screenIdFor(platform, app, rest.join('/'));
   }
 }
 

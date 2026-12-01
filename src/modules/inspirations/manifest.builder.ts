@@ -483,6 +483,13 @@ function listScreenFiles(appDir: string, excludeDirs?: Set<string>): string[] {
       for (const inner of listFiles(join(appDir, entry.name), IMAGE_EXT)) {
         grouped.push(`${entry.name}/${inner}`);
       }
+      // A website's pages and sections sit in a folder per page (`pages/Home/1.webp`, `sections/Home/1-1.webp`):
+      // that one more level is read too.
+      if (SITE_PAGE_FOLDERS.includes(entry.name)) {
+        for (const page of listDirs(join(appDir, entry.name))) {
+          for (const inner of listFiles(join(appDir, entry.name, page), IMAGE_EXT)) grouped.push(`${entry.name}/${page}/${inner}`);
+        }
+      }
     }
   }
 
@@ -591,8 +598,15 @@ function siteFacts(sidecar: Record<string, any>, platform: string, appId: string
   };
 }
 
+/** The folders a website's pages and sections sit in, with one folder per page inside each. */
+export const SITE_PAGE_FOLDERS = ['pages', 'sections'];
+const PAGE_FOLDER_RE = new RegExp(`(^|/)(${SITE_PAGE_FOLDERS.join('|')})/[^/]+/([^/]+)$`);
+
 export function screenIdFor(platform: string, appId: string, file: string): string {
-  const withoutExtension = file.slice(0, file.length - extname(file).length);
+  // A page's folder is only for finding it in Finder: `pages/Home/1` keeps the id of `pages/1`, `sections/Home/1-1`
+  // that of `sections/1-1`, so renaming or moving a page's folder never changes an id, a link or a save.
+  const unfiled = file.replace(PAGE_FOLDER_RE, '$1$2/$3');
+  const withoutExtension = unfiled.slice(0, unfiled.length - extname(unfiled).length);
   const slug = withoutExtension.split('/').filter(Boolean).join('-');
   return `${appId}-${platform}-${slug}`;
 }
@@ -785,7 +799,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
           // writes a new frame to the same path. The file's modification time
             // in the query makes every republish a new URL, so a browser never
             // keeps showing the frame that was there before.
-            url: `/api/inspirations/screens/${platform}/${appId}/${file}?v=${Math.floor(statSync(abs).mtimeMs / 1000).toString(36)}`,
+            url: `/api/inspirations/screens/${platform}/${appId}/${file.split('/').map(encodeURIComponent).join('/')}?v=${Math.floor(statSync(abs).mtimeMs / 1000).toString(36)}`,
             width: dimensions.width,
             height: dimensions.height,
             bytes: statSync(abs).size,

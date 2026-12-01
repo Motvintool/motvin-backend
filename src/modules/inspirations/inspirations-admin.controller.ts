@@ -124,12 +124,12 @@ export class InspirationsAdminController {
   // ─── Logos ────────────────────────────────────────────────────────────────
 
   @Post('logos/:app/:file')
-  uploadLogo(
+  async uploadLogo(
     @Param('app') app: string,
     @Param('file') file: string,
     @Req() request: FastifyRequest,
   ) {
-    return { success: true, data: this.admin.uploadLogo(app, file, request.body as Buffer) };
+    return { success: true, data: await this.admin.uploadLogo(app, file, request.body as Buffer) };
   }
 
   // ─── Store screenshots ────────────────────────────────────────────────────

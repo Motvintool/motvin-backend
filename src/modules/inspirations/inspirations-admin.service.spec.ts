@@ -260,20 +260,32 @@ describe('InspirationsAdminService', () => {
       );
     });
 
-    it('refuses an SVG logo carrying a script', () => {
+    it('refuses an SVG logo carrying a script', async () => {
       service.saveApp({ id: 'acme', name: 'Acme', industry: 'saas' });
       const hostile = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 
-      expect(() => service.uploadLogo('acme', 'acme.svg', hostile)).toThrow(/script/i);
-      expect(existsSync(join(store, 'logos', 'acme.svg'))).toBe(false);
+      await expect(service.uploadLogo('acme', 'acme.svg', hostile)).rejects.toThrow(/script/i);
+      expect(existsSync(join(store, 'logos', 'acme.webp'))).toBe(false);
     });
 
-    it('stores a clean SVG logo', () => {
+    it('stores every logo as one WebP, whatever it came in as', async () => {
       service.saveApp({ id: 'acme', name: 'Acme', industry: 'saas' });
-      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>');
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="4"/></svg>');
 
-      expect(service.uploadLogo('acme', 'acme.svg', svg).logo).toBe('acme.svg');
-      expect(existsSync(join(store, 'logos', 'acme.svg'))).toBe(true);
+      expect((await service.uploadLogo('acme', 'acme.svg', svg)).logo).toBe('acme.webp');
+      expect(existsSync(join(store, 'logos', 'acme.webp'))).toBe(true);
+      expect(existsSync(join(store, 'logos', 'acme.svg'))).toBe(false);
+
+      // A PNG replaces it, still as WebP, and leaves no PNG behind.
+      expect((await service.uploadLogo('acme', 'acme.png', PNG_1X1)).logo).toBe('acme.webp');
+      expect(existsSync(join(store, 'logos', 'acme.png'))).toBe(false);
+      expect(readFileSync(join(store, 'logos', 'acme.webp')).subarray(8, 12).toString()).toBe('WEBP');
+    });
+
+    it('refuses a logo that is not a picture', async () => {
+      service.saveApp({ id: 'acme', name: 'Acme', industry: 'saas' });
+      await expect(service.uploadLogo('acme', 'acme.png', Buffer.from('not a picture'))).rejects.toThrow(/readable image/i);
+      expect(existsSync(join(store, 'logos', 'acme.webp'))).toBe(false);
     });
   });
 
@@ -649,12 +661,12 @@ describe('InspirationsAdminService', () => {
       expect(readManifest(store).apps).toEqual([]);
     });
 
-    it('removes everything stored for an app when it is deleted', () => {
+    it('removes everything stored for an app when it is deleted', async () => {
       service.saveApp({ id: 'acme', name: 'Acme', industry: 'saas' });
       service.uploadScreen('webapp', 'acme', 'dashboard.png', PNG_1X1, false, '');
       service.uploadScreen('ios', 'acme', 'login.png', PNG_1X1, false, '');
       service.saveScreenMeta('webapp', 'acme', 'dashboard.png', { name: 'Revenue overview' });
-      service.uploadLogo('acme', 'acme.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+      await service.uploadLogo('acme', 'acme.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'));
       service.saveSource('acme', {
         permission: 'own-work',
         license: 'CC0',
@@ -672,13 +684,13 @@ describe('InspirationsAdminService', () => {
         screens: 2,
         analysis: 1,
         flows: 0,
-        logo: 'acme.svg',
+        logo: 'acme.webp',
         source: true,
       });
       expect(existsSync(join(store, 'screens', 'webapp', 'acme'))).toBe(false);
       expect(existsSync(join(store, 'screens', 'ios', 'acme'))).toBe(false);
       expect(existsSync(join(store, 'analysis', 'acme-webapp-dashboard.json'))).toBe(false);
-      expect(existsSync(join(store, 'logos', 'acme.svg'))).toBe(false);
+      expect(existsSync(join(store, 'logos', 'acme.webp'))).toBe(false);
       expect(readManifest(store).counts.screens).toBe(0);
 
       const state = service.getState();

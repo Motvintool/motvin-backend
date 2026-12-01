@@ -1,4 +1,7 @@
-import { currentVersionId, dayLabel, localDateString } from './manifest.builder';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { currentVersionId, dayLabel, listAppScreenFiles, localDateString, screenIdFor } from './manifest.builder';
 
 /**
  * `localDateString` exists specifically because `toISOString()` reports UTC,
@@ -36,5 +39,31 @@ describe('currentVersionId', () => {
 describe('dayLabel', () => {
   it('"2026-09-29" reads as "29 Sep 2026"', () => {
     expect(dayLabel('2026-09-29')).toBe('29 Sep 2026');
+  });
+});
+
+
+describe('a website\'s sections in a folder per page', () => {
+  it('reads sections/<page>/<file> and keeps the id a loose section had', () => {
+    const app = mkdtempSync(join(tmpdir(), 'site-'));
+    try {
+      const version = join(app, 'versions', '2026-12-01');
+      mkdirSync(join(version, 'pages'), { recursive: true });
+      mkdirSync(join(version, 'sections', 'Apple Vision Pro'), { recursive: true });
+      writeFileSync(join(version, 'pages', '7.webp'), '');
+      writeFileSync(join(version, 'sections', 'Apple Vision Pro', '7-3.webp'), '');
+      const files = listAppScreenFiles(app).map((e) => e.file);
+      expect(files).toContain('versions/2026-12-01/sections/Apple Vision Pro/7-3.webp');
+      expect(screenIdFor('site', 'apple', 'versions/2026-12-01/sections/Apple Vision Pro/7-3.webp')).toBe(
+        screenIdFor('site', 'apple', 'versions/2026-12-01/sections/7-3.webp'),
+      );
+      expect(screenIdFor('site', 'apple', 'versions/2026-12-01/sections/7-3.webp')).toBe('apple-site-versions-2026-12-01-sections-7-3');
+      expect(files).toContain('versions/2026-12-01/pages/7.webp');
+      expect(screenIdFor('site', 'apple', 'versions/2026-12-01/pages/Apple Vision Pro/7.webp')).toBe('apple-site-versions-2026-12-01-pages-7');
+      // An app's flow folder is untouched.
+      expect(screenIdFor('ios', 'x', 'onboarding/1.png')).toBe('x-ios-onboarding-1');
+    } finally {
+      rmSync(app, { recursive: true, force: true });
+    }
   });
 });
