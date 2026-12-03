@@ -244,6 +244,9 @@ export class InspirationsAdminService {
 
         for (const entryFile of listAppScreenFiles(appDir)) {
           const { file: f, bucketRelFile, bucketRoot } = entryFile;
+          // A long website page's other parts ("7.part2.webp") are pieces of its page, not screens of their own:
+          // the build skips them the same way (manifest.builder), so they'd only show here as "held back".
+          if (platform === 'site' && /\.part\d+$/.test(basename(bucketRelFile, extname(bucketRelFile)))) continue;
           const abs = join(bucketRoot, bucketRelFile);
           const id = screenIdFor(platform, appId, f);
           const sidecar = readJson<Record<string, unknown> | null>(
