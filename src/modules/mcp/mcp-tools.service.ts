@@ -334,24 +334,27 @@ export class McpToolsService {
         if (args.app && !app) return this.fail(`Unknown app "${args.app}". list_apps gives the ids.`);
 
         if (args.platform === 'site') {
-          // Sites have no printed-text index: their pages and sections are matched on headings and names instead.
+          // Sites: the words printed on their sections (a page's text is its sections'), and any whose heading or
+          // name says it — a section whose text could not be read is still found by its heading.
           const phrase = args.query.toLowerCase();
+          const read = await this.inspirations.searchScreenshotText(args.query, 200, 0, app?.id, ['site']);
           const all = [...(await this.inspirations.getSiteScreens('page', '', 10000)), ...(await this.inspirations.getSiteScreens('section', '', 10000))];
-          const hits = all.filter((screen) => (!app || screen.appId === app.id) && `${screen.site?.heading ?? ''} ${screen.name ?? ''} ${screen.description ?? ''}`.toLowerCase().includes(phrase));
+          const named = all.filter((screen) => (!app || screen.appId === app.id) && `${screen.site?.heading ?? ''} ${screen.name ?? ''} ${screen.description ?? ''}`.toLowerCase().includes(phrase));
+          const hits = [...read.screens, ...named.filter((screen) => !read.screens.some((hit) => hit.id === screen.id))];
           const shown = hits.slice(0, args.limit);
           const items = shown.map((screen) => this.screenItem(screen, apps));
           const content: Content[] = [
             text(
               shown.length
-                ? `${hits.length === 1 ? '1 Sites page or section has' : `${hits.length} Sites pages and sections have`} "${args.query}" in ${hits.length === 1 ? 'its' : 'their'} heading or name${app ? ` in ${app.name}` : ''} (Sites have no full-text index). Showing ${shown.length}.`
-                : `No Sites page or section has "${args.query}" in its heading or name${app ? ` in ${app.name}` : ''}. Sites have no full-text index; search_screens with platform "site" matches page and section types.`,
+                ? `${hits.length === 1 ? '1 Sites section shows' : `${hits.length} Sites sections and pages show`} "${args.query}"${app ? ` in ${app.name}` : ''}. Showing ${shown.length}.`
+                : `No Sites section shows "${args.query}"${app ? ` in ${app.name}` : ''}.`,
             ),
           ];
           await this.appendScreens(content, shown, items, args.include_images, LIMITS.previewWidth);
           return { content, structuredContent: { platform: 'site', query: args.query, total: hits.length, screens: items } };
         }
-        // The text search is not platform-aware, so it is asked for a generous page and narrowed here.
-        const result = await this.inspirations.searchScreenshotText(args.query, 200, 0, app?.id);
+        // On the one platform asked for, so another's matches never fill the page first.
+        const result = await this.inspirations.searchScreenshotText(args.query, 200, 0, app?.id, [args.platform]);
         // Every hit matches the phrase equally, so the ordering alone decides who comes first.
         const onPlatform = arrange(
           this.onPlatform(result.screens, args.platform).map((screen) => ({ screen, score: 1 })),
@@ -561,7 +564,7 @@ export class McpToolsService {
         const lines = [
           // Named as what they are on that platform: "24 web apps", "1 site"; with no platform, every kind.
           `${plural(items.length, args.platform === 'site' ? 'site' : args.platform === 'webapp' ? 'web app' : 'app')}${args.platform === 'ios' ? where : ''}${args.industry ? ` in ${args.industry}` : ''}${args.query ? ` matching "${args.query}"` : ''}.`,
-          ...items.map((app) => `- ${app.name} (id: ${app.id}) · ${app.industry} · ${app.platforms.map((p) => PLATFORM_LABEL[p as Platform] ?? p).join(' + ')} · ${app.platforms.length === 1 && app.platforms[0] === 'site' ? `${app.screens} pages` : `${app.screens} screens, ${app.flows} flows`}${app.tagline ? ` — ${app.tagline}` : ''}`),
+          ...items.map((app) => `- ${app.name} (id: ${app.id}) · ${app.industry} · ${app.platforms.map((p) => PLATFORM_LABEL[p as Platform] ?? p).join(' + ')} · ${args.platform === 'site' || (app.platforms.length === 1 && app.platforms[0] === 'site') ? `${app.screens} pages` : `${app.screens} screens, ${app.flows} flows`}${app.tagline ? ` — ${app.tagline}` : ''}`),
         ];
         return { content: [text(lines.join('\n'))], structuredContent: { platform: args.platform ?? null, apps: items } };
       },
@@ -903,7 +906,8 @@ export class McpToolsService {
     const app = apps.get(screen.appId.toLowerCase());
     return {
       id: screen.id,
-      name: screen.name,
+      // A site's header menu by its own name ("Watch menu"), as the site's page lists it, not the generic type.
+      name: screen.site?.sectionType === 'nav-menu' && (screen.site as { heading?: string | null }).heading ? String((screen.site as { heading?: string | null }).heading) : screen.name,
       app: app ? { id: app.id, name: app.name, slug: app.slug } : { id: screen.appId, name: screen.appId, slug: screen.appId },
       platform: screen.platform,
       screen_type: screen.screenType,
@@ -919,9 +923,10 @@ export class McpToolsService {
       captured_at: screen.capturedAt ?? null,
       // Full-resolution file only where the licence allows a download, matching the 403 on the image route.
       image_url: screen.downloadable ? `${this.apiUrl}${screen.url}` : null,
+      // On its own platform's page: an app on iOS and the web (Duolingo) would otherwise open on iOS behind it.
       page_url: screen.site
-        ? `${this.siteUrl}/inspirations/app/${encodeURIComponent(app?.slug ?? screen.appId)}?screen=${encodeURIComponent(screen.id)}`
-        : `${this.siteUrl}/inspirations/screens?screen=${encodeURIComponent(screen.id)}`,
+        ? `${this.siteUrl}/inspirations/app/${encodeURIComponent(app?.slug ?? screen.appId)}?platform=site&screen=${encodeURIComponent(screen.id)}`
+        : `${this.siteUrl}/inspirations/screens?${screen.platform === 'ios' ? '' : 'platform=web&'}screen=${encodeURIComponent(screen.id)}`,
       ...(screen.site ? { site: { kind: screen.site.kind, page_type: screen.site.pageType ?? null, section_type: screen.site.sectionType ?? null, url: screen.site.pageUrl ?? null } } : {}),
       downloadable: screen.downloadable,
       attribution: screen.source?.attribution ?? app?.attribution ?? null,
@@ -941,7 +946,7 @@ export class McpToolsService {
       steps: flow.screenIds.length,
       screen_ids: flow.screenIds,
       parent_id: flow.parentId ?? null,
-      page_url: `${this.siteUrl}/inspirations/flows?flow=${encodeURIComponent(flow.id)}`,
+      page_url: `${this.siteUrl}/inspirations/flows?${flow.platform === 'ios' ? '' : 'platform=web&'}flow=${encodeURIComponent(flow.id)}`,
     };
   }
 
@@ -958,7 +963,8 @@ export class McpToolsService {
       flows: counts?.flows ?? app.flowCount,
       latest_capture: app.currentVersion ?? null,
       logo_url: app.logo ? `${this.apiUrl}${app.logo}` : null,
-      page_url: `${this.siteUrl}/inspirations/app/${encodeURIComponent(app.slug)}`,
+      // The app's page on the platform asked about (its site, its web app), not its first one.
+      page_url: `${this.siteUrl}/inspirations/app/${encodeURIComponent(app.slug)}${platform && platform !== 'ios' && app.platforms.length > 1 ? `?platform=${platform}` : ''}`,
     };
   }
 

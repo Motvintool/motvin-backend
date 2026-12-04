@@ -537,8 +537,16 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
   }
 
   /** OCR-backed search is opt-in: the regular search remains metadata-only. */
-  async searchScreenshotText(q: string, limit = 50, offset = 0, appId?: string) {
-    const [allScreens, manifest] = await Promise.all([this.loader.getLibraryScreens(), this.loader.getManifest()]);
+  async searchScreenshotText(q: string, limit = 50, offset = 0, appId?: string, platforms?: string[]) {
+    // One platform's screens, never mixed: iOS, Web Apps — or Sites, whose text is read from their sections (a
+    // whole page is one very tall picture, and its sections hold all of it).
+    const wanted = platforms?.length ? platforms : null;
+    const sitesOnly = Boolean(wanted?.every((platform) => platform === 'site'));
+    const [library, manifest] = await Promise.all([
+      sitesOnly ? this.loader.getScreens().then((all) => all.filter((screen) => screen.site?.kind === 'section')) : this.loader.getLibraryScreens(),
+      this.loader.getManifest(),
+    ]);
+    const allScreens = wanted ? library.filter((screen) => wanted.includes(screen.platform)) : library;
     const screens = appId ? allScreens.filter((screen) => screen.appId === appId) : allScreens;
     const intent = this.interpret(q, manifest);
     const query = q.trim().toLocaleLowerCase();

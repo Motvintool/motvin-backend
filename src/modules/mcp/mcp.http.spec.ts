@@ -527,6 +527,9 @@ describe('Motvin MCP over HTTP', () => {
       expect(web.structuredContent.screens.every((s: { platform: string }) => s.platform === 'webapp')).toBe(true);
       expect(web.structuredContent.screens.map((s: { id: string }) => s.id)).toContain('webby-webapp-home');
       expect(web.structuredContent.screens.map((s: { id: string }) => s.id)).not.toContain('mobi-ios-home');
+      // A web screen's page opens in Webs, not on the iOS screens behind it.
+      const webby = web.structuredContent.screens.find((s: { id: string }) => s.id === 'webby-webapp-home');
+      expect(webby.page_url).toBe(`${SITE_URL}/inspirations/screens?platform=web&screen=webby-webapp-home`);
     });
 
     it('list_apps names what a platform holds, and list_patterns never adds platforms together', async () => {
@@ -888,6 +891,8 @@ describe('Motvin MCP over HTTP', () => {
       const found = await callTool(token, 'search_screens', { query: 'pricing', platform: 'site' });
       expect(found.isError).toBeFalsy();
       expect(JSON.stringify(found.structuredContent)).toContain('sity');
+      // A site page opens on the app's Sites page, never its iOS one.
+      for (const s of found.structuredContent.screens as { page_url: string }[]) expect(s.page_url).toContain('/inspirations/app/sity?platform=site&screen=');
       // A 400 × 6000 page previews as its top (no taller than wide); a 400 × 2400 section as at most 2.5 widths.
       const images = found.content.filter((c: any) => c.type === 'image') as unknown as { data: string }[];
       expect(images.length).toBeGreaterThan(0);

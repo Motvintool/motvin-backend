@@ -250,7 +250,7 @@ export class InspirationsController {
     const safeLimit = Math.min(Number(limit) || 50, 200);
     const safeOffset = Number(offset) || 0;
     const data = mode === 'text'
-      ? await this.service.searchScreenshotText(q, safeLimit, safeOffset, appId || undefined)
+      ? await this.service.searchScreenshotText(q, safeLimit, safeOffset, appId || undefined, splitList(platform)?.flatMap((p) => (p === 'web' ? ['webapp', 'site'] : [p])))
       : await this.service.search(q, safeLimit, safeOffset, {
           platform: splitList(platform),
           screenType: splitList(type),

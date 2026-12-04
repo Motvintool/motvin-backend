@@ -182,6 +182,7 @@ describe('screenshot text: saved word positions', () => {
   let tmp: string;
   let loader: LoaderService;
   let service: InspirationsService;
+  let admin: InspirationsAdminService;
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'ins-words-'));
@@ -189,13 +190,26 @@ describe('screenshot text: saved word positions', () => {
     mkdirSync(join(dataRoot, 'inspirations'), { recursive: true });
     const config = { get: (key: string) => (key === 'dataRoot' ? dataRoot : undefined) } as unknown as ConfigService;
     loader = new LoaderService(config);
-    const admin = new InspirationsAdminService(config, loader);
+    admin = new InspirationsAdminService(config, loader);
     service = new InspirationsService(loader);
     admin.saveApp({ id: 'mobi', name: 'Mobi', industry: 'food' });
     admin.uploadScreen('ios', 'mobi', 'home.png', PNG_1X1, false, '');
   });
 
   afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+  it('finds text on the one platform asked for, never another’s', async () => {
+    // The same app on iOS and the web, both screens saying "password".
+    admin.uploadScreen('webapp', 'mobi', 'login.png', PNG_1X1, false, '');
+    await loader.saveWords('mobi-ios-home', [], 'enter your password');
+    await loader.saveWords('mobi-webapp-login', [], 'forgot password');
+    expect((await service.searchScreenshotText('password')).screens.map((s) => s.id).sort()).toEqual(['mobi-ios-home', 'mobi-webapp-login']);
+    expect((await service.searchScreenshotText('password', 50, 0, undefined, ['ios'])).screens.map((s) => s.id)).toEqual(['mobi-ios-home']);
+    expect((await service.searchScreenshotText('password', 50, 0, 'mobi', ['webapp'])).screens.map((s) => s.id)).toEqual(['mobi-webapp-login']);
+    // Webs (web apps and sites together) searches web app screens: a site's text is searched on its own.
+    expect((await service.searchScreenshotText('password', 50, 0, undefined, ['webapp', 'site'])).screens.map((s) => s.id)).toEqual(['mobi-webapp-login']);
+    expect((await service.searchScreenshotText('password', 50, 0, undefined, ['site'])).screens).toEqual([]);
+  });
 
   it('are read back instead of reading the image again', async () => {
     const box = { text: 'password', left: 10, top: 40, width: 20, height: 3 };
