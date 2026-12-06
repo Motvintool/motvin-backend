@@ -1,0 +1,71 @@
+{
+  "app": "ramp",
+  "version": "2026-12-06",
+  "recording": "/Users/surendar-15488/works/demo/records/Sites/Ramp",
+  "startedAt": "2026-12-06T17:03:55.575Z",
+  "fixes": [
+    {
+      "do": "move",
+      "key": "1-16",
+      "to": "2-14",
+      "page": 2,
+      "what": "Navigation Menu \"Customers menu\"",
+      "why": "Customers menu exists only on the About/US top bar (Home's bar shows Customers as a plain link); it belongs on page 2, the first page of that bar",
+      "at": "2026-12-06T17:04:31.239Z"
+    },
+    {
+      "do": "move",
+      "key": "1-17",
+      "to": "2-15",
+      "page": 2,
+      "what": "Navigation Menu \"Partners menu\"",
+      "why": "Partners menu exists only on the About/US top bar (Home's bar has no Partners item); it belongs on page 2",
+      "at": "2026-12-06T17:04:33.427Z"
+    },
+    {
+      "do": "move",
+      "key": "2-14",
+      "to": "1-16",
+      "page": 1,
+      "what": "Navigation Menu \"Customers menu\"",
+      "why": "Undo my move: the tool treats pages 1-6 as one top bar and refuses to restore the matching navigation/footer on page 2, so the menus stay with the kept-once bar on page 1",
+      "at": "2026-12-06T17:04:47.485Z"
+    },
+    {
+      "do": "move",
+      "key": "2-15",
+      "to": "1-17",
+      "page": 1,
+      "what": "Navigation Menu \"Partners menu\"",
+      "why": "Undo my move: same reason, keep the Partners menu with the kept-once bar on page 1",
+      "at": "2026-12-06T17:04:48.268Z"
+    },
+    {
+      "do": "restore",
+      "from": "2-14",
+      "key": "2-14",
+      "page": 2,
+      "what": "Footer",
+      "why": "US pages have their own six column footer, only 38 percent like the UK footer",
+      "at": "2026-12-06T17:16:04.090Z"
+    }
+  ],
+  "notes": [
+    {
+      "note": "Top bars may differ: Home/Pricing (UK) bar shows Products, Resources, Customers (plain link), Pricing and a short 3-column UK footer; pages 2-6 (US) show Products, Customers, Partners, Resources, Pricing with dropdowns and a full 6-column footer. The library has only the UK nav/footer on page 1 (plus Customers and Partners menus from the US bar), and none of the US bar/footer. The tool judged them one bar and refused to restore 2-1 and 2-14, so I left it unchanged; an admin may want to check. Also the recording of page 7 has a cut-off footer.",
+      "at": "2026-12-06T17:05:00.960Z"
+    }
+  ],
+  "pages": {
+    "1": "UK home: bar, four menus, hero, logos, features, how-it-works, testimonials, stats, FAQ, CTA, short UK footer. Matches recording; no blank pieces.",
+    "2": "About Us: hero, stats, reviews, values, press, logos, two CTAs. Matches recording; its own bar and full footer are not kept (treated as shared with page 1, see note).",
+    "3": "Careers: hero with photo cards, letter content, FAQ, open positions list. Matches recording; shared bar and footer omitted.",
+    "4": "Blog: hero with featured post, newsletter CTA, Ramp news, Recently published. Matches recording; category rows are folded into the two blog pieces.",
+    "5": "Events and Webinars: hero, featured webinar, upcoming events, on-demand recordings, FAQ, CTA. Matches recording.",
+    "6": "Product Releases: hero, most-used features, all updates, Go deeper carousel, CTA. Matches recording.",
+    "7": "Pricing (UK): pricing plans, feature comparison split in sections, FAQ, CTA. Matches recording; bar shared with Home; recording footer is cut off."
+  },
+  "backup": "/Users/surendar-15488/works/demo/Plugin/motvin-backend/data/inspections/ramp-site-2026-12-06/backup",
+  "done": true,
+  "finishedAt": "2026-12-06T17:19:37.347Z"
+}

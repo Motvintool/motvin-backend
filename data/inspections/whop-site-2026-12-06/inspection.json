@@ -1,0 +1,37 @@
+{
+  "app": "whop",
+  "version": "2026-12-06",
+  "recording": "/Users/surendar-15488/works/demo/records/Sites/Whop",
+  "startedAt": "2026-12-06T17:05:55.927Z",
+  "fixes": [
+    {
+      "do": "restore",
+      "from": "2-1",
+      "key": "2-12",
+      "page": 2,
+      "what": "Navigation",
+      "why": "Network and Pricing have their own top bar with orange strip, Products and Solutions menus",
+      "at": "2026-12-06T17:16:41.981Z"
+    }
+  ],
+  "notes": [
+    {
+      "note": "Whop Network and Pricing use a different top bar than Careers and Home. The tool treats them as one bar and drops rec 2-1, which is only the orange announcement strip. The real bar is still visible in kept menu pieces 2-2 and 2-3 so I did not restore the strip. A human may want a clean Navigation piece for this bar.",
+      "at": "2026-12-06T17:06:35.484Z"
+    },
+    {
+      "note": "Blog rec 4-11 is a pagination strip, Page 1 of 115, almost empty and not in the library. It is trivial so leaving it out is acceptable. The Blog own bar correctly stays on page 4.",
+      "at": "2026-12-06T17:06:40.234Z"
+    }
+  ],
+  "pages": {
+    "1": "Home: dark transparent nav, hero, feature pieces, featured customers, logos, content and app footer. Matches the recording and nothing is lost.",
+    "2": "Whop Network: Products and Solutions menus, hero, logos, payments stack, testimonials, stats, revenue features, FAQ, CTA. Matches the recording. Nav strip and footer kept once, which is right. See note about the banner-only nav piece.",
+    "3": "Careers: white bar with For enterprise, API, Sign in, hero, open roles, footer. Matches the recording.",
+    "4": "Blog: own bar, Topics menu, hero carousel, category rows, CTA and footer. Matches the recording. Only the trivial pagination strip 4-11 is missing.",
+    "5": "Pricing: hero, pricing by category, two content pieces, FAQ, logos, CTA. Shares the Network bar, menus and footer so their absence is right. Matches the recording."
+  },
+  "backup": "/Users/surendar-15488/works/demo/Plugin/motvin-backend/data/inspections/whop-site-2026-12-06/backup",
+  "done": true,
+  "finishedAt": "2026-12-06T17:19:39.597Z"
+}
