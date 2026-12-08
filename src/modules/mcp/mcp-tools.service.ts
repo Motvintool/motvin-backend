@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'async_hooks';
+import { isJourney } from '../inspirations/journeys';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -602,7 +603,8 @@ export class McpToolsService {
         const siteSections = onPlatform.filter((screen) => screen.site?.kind === 'section');
         const isSite = sitePages.length > 0 || siteSections.length > 0;
         const screens = isSite ? sitePages : onPlatform;
-        const flows = isSite ? [] : found.flows.filter((flow) => flow.platform === args.platform);
+        // Flows only, never section titles (journeys.ts): the count the site shows for this app.
+        const flows = isSite ? [] : found.flows.filter((flow) => flow.platform === args.platform && isJourney(flow));
         const types: Record<string, number> = {};
         for (const screen of screens) {
           const type = isSite ? screen.site?.pageType ?? 'other' : screen.screenType;

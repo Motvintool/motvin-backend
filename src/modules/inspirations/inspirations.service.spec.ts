@@ -130,8 +130,9 @@ describe('new taxonomy values, end to end', () => {
     expect(all.facets?.screenTypes).toEqual({ home: 1, paywall: 1 });
     const narrowed = await service.search('mobi', 50, 0, { screenType: ['paywall'] });
     expect(narrowed.screens.map((s) => s.screenType)).toEqual(['paywall']);
-    // A dimension's own counts ignore its own filter, so the other values stay pickable.
-    expect(narrowed.facets?.screenTypes).toEqual({ home: 1, paywall: 1 });
+    // A dimension's own counts ignore its own filter, so the other values stay pickable — and a value not picked
+    // counts what adding it shows: the paywall picked, plus the home screen.
+    expect(narrowed.facets?.screenTypes).toEqual({ home: 2, paywall: 1 });
     expect(narrowed.facets?.styles).toEqual({ neon: 1 });
   });
 });

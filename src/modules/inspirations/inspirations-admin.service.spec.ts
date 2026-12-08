@@ -866,7 +866,8 @@ describe('InspirationsAdminService', () => {
 
       const report = service.rebuild();
       // A journey of one remaining step is still a journey — a section seen
-      // once, a sheet opened and dismissed — so the flow survives, shorter.
+      // once, a sheet opened and dismissed — so the flow survives, shorter,
+      // and is still counted (only a section title is not: journeys.ts).
       expect(report.counts.flows).toBe(1);
       // Deleting the screen took it out of the flow, so the flow keeps the rest.
       expect(JSON.parse(readFileSync(join(store, 'flows.json'), 'utf-8')).flows[0].screenIds).toEqual(['acme-webapp-login']);

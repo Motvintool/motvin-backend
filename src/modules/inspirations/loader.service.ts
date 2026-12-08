@@ -131,6 +131,8 @@ export interface InspirationFlow {
   kind?: string | null;
   /** Which capture this flow's screens belong to; null if it has none. */
   version?: string | null;
+  /** A section title (one screen, other flows under it): a heading in the app's flow map, never a flow (journeys.ts). */
+  heading?: boolean;
 }
 
 export interface InspirationPattern {

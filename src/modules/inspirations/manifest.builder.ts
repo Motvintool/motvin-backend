@@ -10,6 +10,7 @@
  * counted, reported, and left out of the manifest.
  */
 
+import { isJourney } from './journeys';
 import {
   existsSync,
   closeSync,
@@ -1006,6 +1007,10 @@ export function buildInspirationsManifest(root: string): BuildReport {
     }
     flow.parentId = parent && parentId !== flow.id && parent.appId === flow.appId ? parentId : null;
   }
+  // A section title: one screen of its own with other flows under it (Home, Images…). It stays in the list, as the
+  // app page's flow map is drawn from it, but it is a heading there, never a flow (journeys.ts).
+  const hasBranches = new Set(publishedFlows.map((flow) => flow.parentId).filter(Boolean));
+  for (const flow of publishedFlows) (flow as { heading?: boolean }).heading = flow.screenIds.length <= 1 && hasBranches.has(flow.id);
 
   /**
    * The versions an app's screens are grouped into: one per distinct
@@ -1097,7 +1102,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
         logo: logo ? `/api/inspirations/logos/${logo}` : null,
         // A website counts its pages: its sections are parts of those pages, not more of them.
         screenCount: appScreens.filter((s) => s.site?.kind !== 'section').length,
-        flowCount: publishedFlows.filter((f) => f.appId === appId).length,
+        flowCount: publishedFlows.filter((f) => f.appId === appId && isJourney(f)).length,
         // The same counts per platform it is on: an app on iOS and the web is shown with the count of the
         // section it is seen in (Claude in Webs: its web screens), never the two added together.
         platformCounts: Object.fromEntries(
@@ -1105,7 +1110,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
             p,
             {
               screens: appScreens.filter((s) => s.platform === p && s.site?.kind !== 'section').length,
-              flows: publishedFlows.filter((f) => f.appId === appId && f.platform === p).length,
+              flows: publishedFlows.filter((f) => f.appId === appId && f.platform === p && isJourney(f)).length,
             },
           ]),
         ),
@@ -1176,7 +1181,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
     counts: {
       apps: apps.length,
       screens: screens.filter((s) => !s.site).length,
-      flows: publishedFlows.length,
+      flows: publishedFlows.filter(isJourney).length,
       patterns: patterns.length,
       // Screens that show at least one element, each once.
       'ui-elements': screens.filter((s) => s.elements.length > 0).length,

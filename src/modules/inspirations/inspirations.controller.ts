@@ -44,6 +44,10 @@ function splitList(value?: string): string[] | undefined {
   return list.length ? list : undefined;
 }
 
+
+/** The most site pages or sections one request returns: far above the library's size, so "all" means all. */
+const SITE_SCREENS_MAX = 50000;
+
 @Controller('inspirations')
 export class InspirationsController {
   constructor(
@@ -94,7 +98,8 @@ export class InspirationsController {
   // With no type: every page (or section) — the Website pages page.
   @Get('site-screens')
   async getSiteScreens(@Query('kind') kind?: string, @Query('type') type?: string, @Query('limit') limit = 80) {
-    const data = await this.service.getSiteScreens(kind === 'section' ? 'section' : 'page', type || '', Math.min(Number(limit) || 80, 1000));
+    // No fixed ceiling below the library's size: a 1000 cap once hid 218 of 1218 sections from every grid and count.
+    const data = await this.service.getSiteScreens(kind === 'section' ? 'section' : 'page', type || '', Math.min(Number(limit) || 80, SITE_SCREENS_MAX));
     return { success: true, data };
   }
 

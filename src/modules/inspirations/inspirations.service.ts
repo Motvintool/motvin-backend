@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { isJourney } from './journeys';
 import { createScheduler, createWorker, Scheduler } from 'tesseract.js';
 import {
   InspirationApp,
@@ -9,6 +10,7 @@ import {
 } from './loader.service';
 import { DEFAULT_SETTINGS } from './manifest.builder';
 import { SemanticIndex } from './semantic-search';
+import { nearName, squash } from './fuzzy';
 
 /**
  * Query layer over the manifest. Everything here reads stored records — there
@@ -184,17 +186,18 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
    * list is narrowed to values some screen (or flow) on the chosen platforms
    * actually carries. The manifest's own ordering is kept.
    *
-   * Patterns are not platform-scoped anywhere in the UI (their page lists
-   * every pattern), so their count stays the library's, which keeps a tab's
-   * number equal to what the page behind it shows.
+   * `pattern-screens` is what the Patterns page lists (the screens the
+   * patterns were found on, each once), so its menu number equals the page's.
    */
   async getCounts(platforms?: string[]) {
     const manifest = await this.loader.getManifest();
     if (!platforms?.length) {
       const allScreens = await this.loader.getLibraryScreens();
       const allFlows = await this.loader.getFlows();
+      const libraryIds = new Set(allScreens.map((s) => s.id));
+      const counts: Record<string, number> = { ...manifest.counts, 'pattern-screens': new Set((manifest.patterns ?? []).flatMap((p) => p.screenIds ?? []).filter((id) => libraryIds.has(id))).size };
       return {
-        counts: manifest.counts,
+        counts,
         taxonomy: manifest.taxonomy,
         usage: this.usageOf(allScreens, allFlows),
         settings: manifest.settings ?? DEFAULT_SETTINGS,
@@ -220,11 +223,13 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
         ...manifest.counts,
         apps: apps.length,
         screens: screens.length,
-        flows: flows.length,
+        flows: flows.filter(isJourney).length,
         // Screens that show at least one element — each screen once, as the UI Elements page lists them.
         'ui-elements': screens.filter((s) => s.elements.length > 0).length,
         // Patterns with at least one screen on these platforms.
         patterns: (manifest.patterns ?? []).filter((p) => (p.screenIds ?? []).some((id) => screenIds.has(id))).length,
+        // The screens those patterns were found on, each once — what the Patterns page lists, so its menu counts it.
+        'pattern-screens': new Set((manifest.patterns ?? []).flatMap((p) => p.screenIds ?? []).filter((id) => screenIds.has(id))).size,
       },
       taxonomy: {
         // Which platforms exist stays global: it is the switch itself.
@@ -249,7 +254,7 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
    * Explore page lead with what the library actually has most of, instead of
    * whichever five values come first alphabetically.
    */
-  private usageOf(screens: InspirationScreen[], flows: { category?: string }[]) {
+  private usageOf(screens: InspirationScreen[], flows: { category?: string; screenIds?: string[]; heading?: boolean }[]) {
     const tally = (values: Iterable<string | undefined | null>) => {
       const out: Record<string, number> = {};
       for (const v of values) if (v) out[v] = (out[v] ?? 0) + 1;
@@ -259,7 +264,7 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
       screenTypes: tally(screens.flatMap((s) => s.screenTypes ?? [s.screenType])),
       elements: tally(screens.flatMap((s) => s.elements)),
       industries: tally(screens.map((s) => s.industry)),
-      flowCategories: tally(flows.map((f) => f.category)),
+      flowCategories: tally(flows.filter(isJourney).map((f) => f.category)),
     };
   }
 
@@ -273,8 +278,18 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
     if (query.state?.length) out = out.filter((s) => query.state.some((v) => s.states.includes(v)));
     if (query.industry?.length) out = out.filter((s) => query.industry.includes(s.industry));
     if (query.style?.length) out = out.filter((s) => query.style.some((v) => s.style.includes(v)));
-    if (query.element?.length) out = out.filter((s) => query.element.some((v) => s.elements.includes(v)));
+    // `any`: every screen with an element recorded — the UI Elements page with nothing picked lists those only.
+    if (query.element?.length) out = out.filter((s) => (query.element.includes('any') ? s.elements.length > 0 : query.element.some((v) => s.elements.includes(v))));
     return out;
+  }
+
+  /** How many distinct screens the given patterns were found on, after the screen filters (platform, type, …). */
+  private async patternScreenTotal(patterns: { screenIds: string[] }[], filters: SearchFilters): Promise<number> {
+    const ids = new Set(patterns.flatMap((p) => p.screenIds));
+    if (!ids.size) return 0;
+    // Every capture, not only the newest: a pattern can point at an older one, and the site shows it all the same.
+    const screens = (await this.loader.getScreens()).filter((s) => ids.has(s.id));
+    return this.filterScreens(screens, filters).length;
   }
 
   /** Website pages (or sections) from every site — of one type, or all of them — each site's newest capture only. */
@@ -360,7 +375,8 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
     const screen = await this.loader.getScreen(id);
     if (!screen) return null;
     const app = await this.loader.getApp(screen.appId);
-    const flows = (await this.loader.getFlows()).filter((f) => f.screenIds.includes(id));
+    // The flows a screen is a step of — never a section title (journeys.ts).
+    const flows = (await this.loader.getFlows()).filter((f) => f.screenIds.includes(id) && isJourney(f));
     const patterns = (await this.loader.getPatterns()).filter((p) => p.screenIds.includes(id));
     return { screen, app, flows, patterns };
   }
@@ -486,19 +502,22 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
         (!filters.platform?.length || filters.platform.some((p) => a.platforms.includes(p))) &&
         (!filters.industry?.length || filters.industry.includes(a.industry)),
     );
+    // Found flows are flows, never section titles (journeys.ts): the Flows tab counts what it then shows.
     const flows = allFlows.filter(
-      (f) => (!filters.apps?.length || filters.apps.includes(f.appId)) && (!filters.platform?.length || filters.platform.includes(f.platform)),
+      (f) => isJourney(f) && (!filters.apps?.length || filters.apps.includes(f.appId)) && (!filters.platform?.length || filters.platform.includes(f.platform)),
     );
 
     const rankedScreens = this.filterScreens(rankedAll, filters);
     // Counts per filter value among the matches, each dimension counted with every *other* filter applied — so
     // a pill lists every value the results hold (new ones included) and how many screens picking it would show.
+    // A value already picked counts its own screens; one not picked counts what the page shows once it is added
+    // to the picks (a screen of any picked value, or of this one) — so its number is what clicking it shows.
     const facets = {
-      screenTypes: this.tally(this.filterScreens(rankedAll, { ...filters, screenType: undefined }).map((s) => s.screenTypes ?? [s.screenType])),
-      states: this.tally(this.filterScreens(rankedAll, { ...filters, state: undefined }).map((s) => s.states)),
-      industries: this.tally(this.filterScreens(rankedAll, { ...filters, industry: undefined }).map((s) => [s.industry])),
-      styles: this.tally(this.filterScreens(rankedAll, { ...filters, style: undefined }).map((s) => s.style)),
-      elements: this.tally(this.filterScreens(rankedAll, { ...filters, element: undefined }).map((s) => s.elements)),
+      screenTypes: this.facetCounts(this.filterScreens(rankedAll, { ...filters, screenType: undefined }), (s) => s.screenTypes ?? [s.screenType], filters.screenType),
+      states: this.facetCounts(this.filterScreens(rankedAll, { ...filters, state: undefined }), (s) => s.states, filters.state),
+      industries: this.facetCounts(this.filterScreens(rankedAll, { ...filters, industry: undefined }), (s) => [s.industry], filters.industry),
+      styles: this.facetCounts(this.filterScreens(rankedAll, { ...filters, style: undefined }), (s) => s.style, filters.style),
+      elements: this.facetCounts(this.filterScreens(rankedAll, { ...filters, element: undefined }), (s) => s.elements, filters.element),
     };
     const matchedApps = apps.filter((a) => {
       if (intent.industries.length && !intent.industries.includes(a.industry)) return false;
@@ -525,11 +544,28 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
       total:
         matchedApps.length + rankedScreens.length + matchedFlows.length + matchedPatterns.length,
       screenTotal: rankedScreens.length,
+      // The UI Elements tab's count: every result screen with recorded elements, not only the page sent.
+      elementScreenTotal: rankedScreens.filter((s) => s.elements?.length).length,
+      // The Patterns tab's count: the result patterns' screens that pass the same filters (the site shows them as
+      // screens), counted here so it needn't fetch every one of them just to say how many.
+      patternScreenTotal: await this.patternScreenTotal(matchedPatterns, filters),
       facets,
     };
   }
 
   /** How many screens carry each value, counting a screen once per value. */
+  /** One filter's counts (see the search's facets): own counts, and for a value not picked, the picks plus it. */
+  private facetCounts(base: InspirationScreen[], valuesOf: (s: InspirationScreen) => string[] | undefined, picked?: string[]): Record<string, number> {
+    const own = this.tally(base.map(valuesOf));
+    if (!picked?.length) return own;
+    const onPicked = base.filter((s) => (valuesOf(s) ?? []).some((v) => picked.includes(v)));
+    const out: Record<string, number> = {};
+    for (const v of Object.keys(own)) {
+      out[v] = picked.includes(v) ? own[v] : onPicked.length + base.filter((s) => { const vs = valuesOf(s) ?? []; return vs.includes(v) && !vs.some((x) => picked.includes(x)); }).length;
+    }
+    return out;
+  }
+
   private tally(valuesPerScreen: (string[] | undefined)[]): Record<string, number> {
     const out: Record<string, number> = {};
     for (const values of valuesPerScreen) for (const v of new Set(values ?? [])) if (v) out[v] = (out[v] ?? 0) + 1;
@@ -558,7 +594,8 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
     // The text was read when the screen was ingested and lives in its analysis
     // record, so finding matches is only a string comparison.
     const texts = await Promise.all(screens.map((screen) => this.screenText(screen)));
-    const matchedScreens = screens.filter((_, index) => texts[index].includes(query));
+    // Spread across apps, as every search's results are: one app's 31 screens never fill the first page.
+    const matchedScreens = this.interleaveByApp(screens.filter((_, index) => texts[index].includes(query)));
 
     // Word boxes are only worth working out for the page about to be shown.
     const page = matchedScreens.slice(offset, offset + limit);
@@ -739,8 +776,18 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
       states: Array.from(new Set(screens.flatMap((s) => s.states || []))),
     };
     const intent = this.interpret(q, { taxonomy });
+    const hayOf = (screen: InspirationScreen) =>
+      `${screen.name} ${screen.description || ''} ${screen.fineType || ''} ${screen.tags.join(' ')} ${appNames.get(screen.appId) || ''}`.toLowerCase();
+    // A word nothing holds as typed may be an app's name with a small typo ("uxcl" is Uxcel): that app's screens
+    // count for it. Only then, so a real word ("form") is never taken for a near name (Forest).
+    const nearApps = new Map<string, Set<string>>();
+    for (const term of intent.free) {
+      if (term.length < 4 || screens.some((s) => hayOf(s).includes(term)) || apps.some((a) => squash(a.name).includes(squash(term)))) continue;
+      const near = apps.filter((a) => nearName(a.name, term)).map((a) => a.id);
+      if (near.length) nearApps.set(term, new Set(near));
+    }
 
-    return screens
+    const scored = screens
       .map((screen) => {
         // Soft mode treats these as hints (scored below) rather than filters.
         if (!soft) {
@@ -758,14 +805,25 @@ export class InspirationsService implements OnModuleDestroy, OnApplicationBootst
         score += intent.styles.filter((s) => screen.style.includes(s)).length * 2;
         score += intent.states.filter((s) => (screen.states || []).includes(s)).length * 4;
 
-        const hay = `${screen.name} ${screen.description || ''} ${screen.fineType || ''} ${screen.tags.join(' ')} ${appNames.get(screen.appId) || ''}`.toLowerCase();
-        score += intent.free.filter((t) => hay.includes(t)).length;
+        const hay = hayOf(screen);
+        score += intent.free.filter((t) => hay.includes(t) || nearApps.get(t)?.has(screen.appId)).length;
         score += boost?.get(screen.id) ?? 0;
 
         return score > 0 ? { screen, score } : null;
       })
       .filter(Boolean)
       .sort((a, b) => b.score - a.score || a.screen.id.localeCompare(b.screen.id));
+    // Equally good matches mixed across apps, not one app's run after another in A–Z order (a "pricing" search
+    // once opened on 13 Blinkist screens): the best still come first, each score's screens spread by app.
+    const mixed: typeof scored = [];
+    for (let i = 0; i < scored.length; ) {
+      let j = i;
+      while (j < scored.length && scored[j].score === scored[i].score) j++;
+      const tier = new Map(scored.slice(i, j).map((r) => [r.screen.id, r]));
+      for (const screen of this.interleaveByApp(scored.slice(i, j).map((r) => r.screen))) mixed.push(tier.get(screen.id));
+      i = j;
+    }
+    return mixed;
   }
 
   private sortScreens(screens: InspirationScreen[], sort: string) {
