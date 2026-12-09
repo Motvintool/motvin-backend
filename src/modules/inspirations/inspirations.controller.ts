@@ -490,9 +490,10 @@ export class InspirationsController {
     @Param('file') file: string,
     @Query('download') download: string,
     @Query('cover') cover: string,
+    @Query('w') w: string,
     @Res() reply: FastifyReply,
   ) {
-    return this.sendFile(`screens/${platform}/${app}/versions/${version}/${flow}/${file}`, file, download === '1', reply, cover === '1');
+    return this.sendFile(`screens/${platform}/${app}/versions/${version}/${flow}/${file}`, file, download === '1', reply, cover === '1', Number(w) || 0);
   }
 
   /**
@@ -510,9 +511,10 @@ export class InspirationsController {
     @Param('file') file: string,
     @Query('download') download: string,
     @Query('cover') cover: string,
+    @Query('w') w: string,
     @Res() reply: FastifyReply,
   ) {
-    return this.sendFile(`screens/${platform}/${app}/versions/${version}/${group}/${page}/${file}`, file, download === '1', reply, cover === '1');
+    return this.sendFile(`screens/${platform}/${app}/versions/${version}/${group}/${page}/${file}`, file, download === '1', reply, cover === '1', Number(w) || 0);
   }
 
   // GET /api/inspirations/store/:platform/:app/:date/:file
@@ -539,6 +541,8 @@ export class InspirationsController {
     asDownload: boolean,
     reply: FastifyReply,
     cover = false,
+    /** A website page's picture at this width (one of PAGE_WIDTHS), for a grid that shows it small. */
+    width = 0,
   ) {
     let absolute = await this.loader.resolveServableFile(key);
     if (!absolute) {
@@ -548,6 +552,10 @@ export class InspirationsController {
     // tall; sent whole, every card that shows it makes the grid lag.
     if (cover && !asDownload && /^screens\/site\/[^/]+\/versions\/[^/]+\/pages\/(?:[^/]+\/)?[^/]+$/.test(key)) {
       absolute = (await pageCover(absolute).catch(() => null)) ?? absolute;
+    } else if (width && PAGE_WIDTHS.includes(width) && !asDownload && /^screens\/site\/[^/]+\/versions\/[^/]+\/pages\//.test(key)) {
+      // A whole page (or a part of one) shown narrow — Other sites' grid: the same picture at the width it is shown
+      // at, so the browser doesn't fetch and decode a 2,880 × 16,000 px picture for a 424 px column.
+      absolute = (await pageAtWidth(absolute, width).catch(() => null)) ?? absolute;
     }
 
     if (asDownload) {
@@ -594,6 +602,33 @@ export class InspirationsController {
     const [, platform, app, ...rest] = parts;
     return screenIdFor(platform, app, rest.join('/'));
   }
+}
+
+/** The widths a website page's picture can be asked for at (`w`), so only a few sizes are ever made and kept. */
+const PAGE_WIDTHS = [480, 960, 1440];
+const widthsBeingMade = new Map<string, Promise<string>>();
+
+/** A website page's picture at a smaller width, made once and kept beside the covers (cache/site-widths). */
+async function pageAtWidth(page: string, width: number): Promise<string> {
+  const at = page.lastIndexOf('/screens/');
+  if (at < 0) return page;
+  const info = await stat(page);
+  const rel = page.slice(at + '/screens/'.length).replace(/[^a-zA-Z0-9.-]+/g, '_');
+  const out = join(page.slice(0, at), '..', 'cache', 'site-widths', String(width), `${rel}-${info.size}-${info.mtimeMs | 0}.webp`);
+  if (existsSync(out)) return out;
+  const making = widthsBeingMade.get(out);
+  if (making) return making;
+  const job = (async () => {
+    mkdirSync(dirname(out), { recursive: true });
+    const meta = await sharp(page, { limitInputPixels: false }).metadata();
+    if (!meta.width || meta.width <= width) return page;
+    const temp = `${out}.part`;
+    await sharp(page, { limitInputPixels: false }).resize({ width }).webp({ quality: 80 }).toFile(temp);
+    await rename(temp, out);
+    return out;
+  })().finally(() => widthsBeingMade.delete(out));
+  widthsBeingMade.set(out, job);
+  return job;
 }
 
 /** How much of a page a cover keeps, as a share of its width (a card shows about 0.62 of it), and how wide it is. */
