@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   NotFoundException,
@@ -46,7 +47,6 @@ function splitList(value?: string): string[] | undefined {
 
 
 /** The most site pages or sections one request returns: far above the library's size, so "all" means all. */
-const SITE_SCREENS_MAX = 50000;
 
 @Controller('inspirations')
 export class InspirationsController {
@@ -76,8 +76,22 @@ export class InspirationsController {
     @Query('sort') sort?: 'newest' | 'oldest' | 'app' | 'curated',
     @Query('limit') limit?: number,
     @Query('offset') offset?: number,
+    @Query('text') text?: string,
+    @Query('pattern') pattern?: string,
+    @Query('patternCategory') patternCategory?: string,
+    @Query('flow') flow?: string,
+    @Query('version') version?: string,
+    @Query('color') color?: string,
   ) {
+    // The colour filter: the apps of those logo colours (narrowing `app` when one is given too).
+    const colouredApps = await this.coloured(splitList(app), color);
+    if (colouredApps) app = colouredApps.join(',');
     const data = await this.service.getScreens({
+      text,
+      pattern: splitList(pattern),
+      patternCategory: splitList(patternCategory),
+      flow: splitList(flow),
+      version: version || undefined,
       platform: splitList(platform),
       screenType: splitList(type),
       state: splitList(state),
@@ -93,13 +107,201 @@ export class InspirationsController {
     return { success: true, data };
   }
 
-  // GET /api/inspirations/site-screens?kind=page&type=pricing — every website's pages (or sections) of one type,
-  // for a website's Z grid. Websites only: web apps and iOS screens are never in it.
-  // With no type: every page (or section) — the Website pages page.
-  @Get('site-screens')
-  async getSiteScreens(@Query('kind') kind?: string, @Query('type') type?: string, @Query('limit') limit = 80) {
-    // No fixed ceiling below the library's size: a 1000 cap once hid 218 of 1218 sections from every grid and count.
-    const data = await this.service.getSiteScreens(kind === 'section' ? 'section' : 'page', type || '', Math.min(Number(limit) || 80, SITE_SCREENS_MAX));
+  // GET /api/inspirations/app-prototype/:slug?platform=ios — the newest capture's screens, played as one flow.
+  @Get('app-prototype/:slug')
+  async getAppPrototype(@Param('slug') slug: string, @Query('platform') platform?: string) {
+    const data = await this.service.appPrototype(slug, platform || undefined);
+    if (!data) throw new NotFoundException(`App "${slug}" not found`);
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/screen/:id/nearby?radius=30 (or &offset=&limit=) — the screens around one (its app, its
+  // platform, capture order), for the preview's stepping; never the whole app.
+  @Get('screen/:id/nearby')
+  async getNearby(@Param('id') id: string, @Query('radius') radius?: number, @Query('offset') offset?: number, @Query('limit') limit?: number) {
+    const data = await this.service.nearby(id, { radius, offset, limit });
+    if (!data) throw new NotFoundException(`Screen "${id}" not found`);
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/screen/:id/zoom-out?limit=11&flow=… — the screen view's Zoom out: screens like this one
+  // from other apps, ranked here (journey step, then shared UI elements, one per app first).
+  @Get('screen/:id/zoom-out')
+  async getZoomOut(@Param('id') id: string, @Query('limit') limit?: number, @Query('flow') flow?: string) {
+    const data = await this.service.similar(id, { limit, flow });
+    if (!data) throw new NotFoundException(`Screen "${id}" not found`);
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/site-list?kind=page&app=ramp&version=…&type=pricing&offset=0&limit=12 — websites' pages or
+  // sections, a batch at a time with the exact total.
+  @Get('site-list')
+  async getSiteList(
+    @Query('kind') kind = 'page',
+    @Query('app') app?: string,
+    @Query('apps') apps?: string,
+    @Query('version') version?: string,
+    @Query('type') type?: string,
+    @Query('industry') industry?: string,
+    @Query('q') q?: string,
+    @Query('text') text?: string,
+    @Query('sort') sort?: string,
+    @Query('limit') limit?: number,
+    @Query('offset') offset?: number,
+    @Query('numbers') numbers?: string,
+    @Query('color') color?: string,
+  ) {
+    const data = await this.service.siteList({
+      kind: kind === 'section' ? 'section' : 'page',
+      app: splitList(app),
+      apps: await this.coloured(splitList(apps), color),
+      version: version || undefined,
+      type: splitList(type),
+      industry: splitList(industry),
+      q,
+      text,
+      sort,
+      limit,
+      offset,
+      numbers: numbers === '1',
+    });
+    return { success: true, data };
+  }
+
+  /** `apps` narrowed by the colour filter (`color=red,blue`), when one is asked for. */
+  private async coloured(apps: string[] | undefined, color?: string): Promise<string[] | undefined> {
+    const hues = splitList(color);
+    if (!hues?.length) return apps;
+    const ofHue = await this.service.appsOfHues(hues);
+    return apps?.length ? apps.filter((id) => ofHue.includes(id)).concat('-no-app-') : ofHue;
+  }
+
+  // GET /api/inspirations/app-list?platform=ios&only=site&week=1&industry=ai&sort=az&apps=a,b&today=2026-12-08
+  //   &fresh=new&screens=login,paywall&…&offset=0&limit=8&numbers=1 — the app lists a batch at a time. The Filters
+  //   picks use the site's own address names (fresh, site, screens, ui, flows, looks, rating, price, chart,
+  //   appstore, size, versions, storeshots).
+  @Get('app-list')
+  async getAppList(@Query() q: Record<string, string | undefined>) {
+    const PICKS: Record<string, string> = { fresh: 'fresh', site: 'site', screens: 'screens', ui: 'ui', flows: 'flows', looks: 'looks', rating: 'rating', price: 'price', chart: 'chart', store: 'appstore', size: 'size', versions: 'versions', shots: 'storeshots' };
+    const picks = Object.fromEntries(Object.entries(PICKS).map(([key, param]) => [key, splitList(q[param]) ?? []]));
+    const data = await this.service.appList({
+      platforms: splitList(q.platform) ?? [],
+      only: q.only || null,
+      week: q.week === '1',
+      industry: splitList(q.industry),
+      q: q.q || undefined,
+      sort: q.sort || undefined,
+      picks,
+      apps: await this.coloured(splitList(q.apps), q.color),
+      not: splitList(q.not),
+      today: q.today,
+      offset: Number(q.offset) || 0,
+      limit: Number(q.limit) || 8,
+      numbers: q.numbers === '1',
+    });
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/flow-list?platform=ios&category=onboarding&kind=Logging%20In&apps=a,b&offset=0&limit=4
+  // — flows a batch at a time, each with its screens; `numbers=1` adds the menus' numbers.
+  @Get('flow-list')
+  async getFlowList(
+    @Query('platform') platform?: string,
+    @Query('category') category?: string,
+    @Query('kind') kind?: string,
+    @Query('apps') apps?: string,
+    @Query('limit') limit?: number,
+    @Query('offset') offset?: number,
+    @Query('numbers') numbers?: string,
+    @Query('color') color?: string,
+  ) {
+    const data = await this.service.flowList({ platform: splitList(platform), category: category || undefined, kind: kind || undefined, apps: await this.coloured(splitList(apps), color), limit, offset, numbers: numbers === '1' });
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/app-overview/:slug?platform=ios&version=… — an app's page without its screens (numbers,
+  // versions, flows, previews); its grids ask /screens a batch at a time.
+  @Get('app-overview/:slug')
+  async getAppOverview(@Param('slug') slug: string, @Query('platform') platform?: string, @Query('version') version?: string) {
+    const data = await this.service.appOverview(slug, platform || undefined, version || undefined);
+    if (!data) throw new NotFoundException(`App "${slug}" not found`);
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/pattern-counts?platform=ios&app=a,b&category=Forms — the Patterns page's numbers only.
+  @Get('pattern-counts')
+  async getPatternCounts(@Query('platform') platform?: string, @Query('app') app?: string, @Query('category') category?: string, @Query('color') color?: string) {
+    return { success: true, data: await this.service.patternCounts(splitList(platform), await this.coloured(splitList(app), color), splitList(category)) };
+  }
+
+  // GET /api/inspirations/type-apps?type=login&platform=ios&exclude=uxcel-co — the apps with screens of that main
+  // type (and how many each), for Compare's app list. Only numbers: never the screens themselves.
+  @Get('type-apps')
+  async getTypeApps(
+    @Query('type') type = '',
+    @Query('platform') platform?: string,
+    @Query('exclude') exclude?: string,
+    @Query('offset') offset?: number,
+    @Query('limit') limit?: number,
+    @Query('first') first?: string,
+  ) {
+    return { success: true, data: await this.service.typeApps(type, splitList(platform), exclude || undefined, { offset: Number(offset) || 0, limit: Math.min(Number(limit) || 24, 60), first: first || undefined }) };
+  }
+
+  // GET /api/inspirations/type-screens?type=login&app=uxcel-co&platform=ios — one app's screens of that main type.
+  @Get('type-screens')
+  async getTypeScreens(@Query('type') type = '', @Query('app') app = '', @Query('platform') platform?: string, @Query('version') version?: string) {
+    return { success: true, data: await this.service.typeScreens(type, app, splitList(platform), version || undefined) };
+  }
+
+  // GET /api/inspirations/sitemap-apps — every app's address and when it last changed, for the sitemap only (search
+  // engines must find every app page): slug, platforms and newest capture date — never the apps themselves.
+  @Get('sitemap-apps')
+  async getSitemapApps() {
+    const apps = await this.loader.getApps();
+    const data = apps.map((a) => {
+      const dates = (a.versions ?? []).map((v) => Date.parse((v as { capturedAt?: string }).capturedAt ?? '')).filter((t) => !Number.isNaN(t));
+      return { slug: a.slug, platforms: a.platforms, updated: dates.length ? new Date(Math.max(...dates)).toISOString() : null };
+    });
+    return { success: true, data };
+  }
+
+  // GET /api/inspirations/screens-by-ids?ids=a,b — these screens (up to 100), in one request: a collection's saved ones.
+  @Get('screens-by-ids')
+  async getScreensByIds(@Query('ids') ids?: string) {
+    const wanted = (splitList(ids) ?? []).slice(0, 100);
+    return { success: true, data: await this.service.resolveScreens(wanted) };
+  }
+
+  // GET /api/inspirations/flows-by-ids?ids=a,b — these flows (up to 50) with their screens, in one request: saved ones.
+  @Get('flows-by-ids')
+  async getFlowsByIds(@Query('ids') ids?: string) {
+    const wanted = (splitList(ids) ?? []).slice(0, 50);
+    const found = await Promise.all(wanted.map((id) => this.service.getFlow(id)));
+    return { success: true, data: found.filter(Boolean) };
+  }
+
+  // GET /api/inspirations/search-list?kind=flows&q=onboarding&platform=ios&…&offset=0&limit=4 — one tab of a search a
+  // batch at a time (apps, flows with their screens, or pattern screens with `category`), with the exact total.
+  @Get('search-list')
+  async getSearchList(@Query() query: Record<string, string | undefined>) {
+    const kind = query.kind === 'apps' || query.kind === 'flows' || query.kind === 'result-apps' ? query.kind : 'patterns';
+    const filters = {
+      platform: splitList(query.platform),
+      screenType: splitList(query.type),
+      state: splitList(query.state),
+      industry: splitList(query.industry),
+      style: splitList(query.style),
+      element: splitList(query.element),
+      apps: await this.coloured(splitList(query.app), query.color),
+    };
+    const data = await this.service.searchList(query.q ?? '', kind, filters, query.literal === '1' || query.literal === 'true', {
+      offset: Number(query.offset) || 0,
+      limit: Number(query.limit) || 12,
+      category: splitList(query.category),
+      numbers: query.numbers === '1',
+      name: query.name || undefined,
+    });
     return { success: true, data };
   }
 
@@ -107,14 +309,6 @@ export class InspirationsController {
   @Get('screen/:id')
   async getScreen(@Param('id') id: string) {
     const data = await this.service.getScreen(id);
-    if (!data) throw new NotFoundException(`Screen '${id}' not found`);
-    return { success: true, data };
-  }
-
-  // GET /api/inspirations/screen/:id/similar
-  @Get('screen/:id/similar')
-  async getSimilar(@Param('id') id: string, @Query('limit') limit = 12) {
-    const data = await this.service.getSimilar(id, Math.min(Number(limit) || 12, 60));
     if (!data) throw new NotFoundException(`Screen '${id}' not found`);
     return { success: true, data };
   }
@@ -130,10 +324,15 @@ export class InspirationsController {
     return { success: true, data, analyzed: Boolean(data) };
   }
 
-  // GET /api/inspirations/apps
+  // GET /api/inspirations/apps?ids=a,b — only these apps (by id or slug); never the whole list
   @Get('apps')
-  async getApps(@Query('industry') industry?: string, @Query('sort') sort?: 'newest' | 'oldest' | 'az' | 'rating') {
-    return { success: true, data: await this.service.getApps(industry, sort) };
+  async getApps(@Query('industry') industry?: string, @Query('sort') sort?: 'newest' | 'oldest' | 'az' | 'rating', @Query('ids') ids?: string) {
+    // `ids` (ids or slugs): only those apps — a page asks for the apps it shows, never the whole list for a few.
+    const wanted = splitList(ids);
+    // Only by id: a page asks for the apps it shows (lists come a batch at a time from /app-list).
+    if (!wanted?.length) throw new BadRequestException('Ask for apps by ids, or a batch from /app-list.');
+    const apps = await this.service.getApps(industry, sort);
+    return { success: true, data: apps.filter((a) => wanted.includes(a.id) || wanted.includes(a.slug)) };
   }
 
   // GET /api/inspirations/app-cards?ids=a,b&platform=ios — the few screens
@@ -160,52 +359,6 @@ export class InspirationsController {
     return { success: true, data };
   }
 
-  // GET /api/inspirations/app-facets?platform=ios — what each app holds on
-  // those platforms, keyed by app id, for the apps Filters panel: its screen
-  // types, UI elements, flow categories and styles. One small answer instead
-  // of every app's full screen list.
-  @Get('app-facets')
-  async getAppFacets(@Query('platform') platform?: string) {
-    const platforms = splitList(platform);
-    const on = (p: string) => !platforms || platforms.includes(p);
-    const facets = new Map<string, { screens: Set<string>; ui: Set<string>; flows: Set<string>; looks: Set<string> }>();
-    const of = (appId: string) => {
-      let f = facets.get(appId);
-      if (!f) facets.set(appId, (f = { screens: new Set(), ui: new Set(), flows: new Set(), looks: new Set() }));
-      return f;
-    };
-    // Library screens only: a website's pages are not screens, so they never give an app a screen type or a look.
-    for (const s of await this.loader.getLibraryScreens()) {
-      if (!on(s.platform)) continue;
-      const f = of(s.appId);
-      if (s.screenType !== 'other') f.screens.add(s.screenType);
-      for (const e of s.elements ?? []) f.ui.add(e);
-      for (const v of s.style ?? []) f.looks.add(v);
-    }
-    for (const flow of await this.loader.getFlows()) {
-      if (on(flow.platform) && flow.category) of(flow.appId).flows.add(flow.category);
-    }
-    const data: Record<string, Record<'screens' | 'ui' | 'flows' | 'looks', string[]>> = {};
-    for (const [appId, f] of facets) {
-      data[appId] = { screens: [...f.screens], ui: [...f.ui], flows: [...f.flows], looks: [...f.looks] };
-    }
-    return { success: true, data };
-  }
-
-  // GET /api/inspirations/app/:slug
-  @Get('app/:slug')
-  async getApp(@Param('slug') slug: string) {
-    const data = await this.service.getApp(slug);
-    if (!data) throw new NotFoundException(`App '${slug}' not found`);
-    return { success: true, data };
-  }
-
-  // GET /api/inspirations/flows
-  @Get('flows')
-  async getFlows(@Query('category') category?: string, @Query('platform') platform?: string) {
-    return { success: true, data: await this.service.getFlows(category, platform) };
-  }
-
   // GET /api/inspirations/flow/:id
   @Get('flow/:id')
   async getFlow(@Param('id') id: string) {
@@ -214,18 +367,15 @@ export class InspirationsController {
     return { success: true, data };
   }
 
-  // GET /api/inspirations/patterns
+  // GET /api/inspirations/patterns?ids=a,b — only these patterns; never the whole list
   @Get('patterns')
-  async getPatterns(@Query('category') category?: string) {
-    return { success: true, data: await this.service.getPatterns(category) };
-  }
-
-  // GET /api/inspirations/pattern/:slug
-  @Get('pattern/:slug')
-  async getPattern(@Param('slug') slug: string) {
-    const data = await this.service.getPattern(slug);
-    if (!data) throw new NotFoundException(`Pattern '${slug}' not found`);
-    return { success: true, data };
+  async getPatterns(@Query('category') category?: string, @Query('ids') ids?: string) {
+    // `ids`: only those patterns (a collection's saved ones), never the whole list for a few.
+    const wanted = splitList(ids);
+    // Only by id (a collection's saved ones); the Patterns page's numbers come from /pattern-counts.
+    if (!wanted?.length) throw new BadRequestException('Ask for patterns by ids, or numbers from /pattern-counts.');
+    const patterns = await this.service.getPatterns(category);
+    return { success: true, data: patterns.filter((p) => wanted.includes(p.id)) };
   }
 
   // GET /api/inspirations/elements
@@ -251,20 +401,30 @@ export class InspirationsController {
     @Query('element') element?: string,
     @Query('app') app?: string,
     @Query('literal') literal?: string,
+    @Query('color') color?: string,
+    @Query('text') text?: string,
+    @Query('brief') brief?: string,
   ) {
     const safeLimit = Math.min(Number(limit) || 50, 200);
     const safeOffset = Number(offset) || 0;
+    const filters = {
+      platform: splitList(platform),
+      screenType: splitList(type),
+      state: splitList(state),
+      industry: splitList(industry),
+      style: splitList(style),
+      element: splitList(element),
+      apps: await this.coloured(splitList(app), color),
+    };
     const data = mode === 'text'
-      ? await this.service.searchScreenshotText(q, safeLimit, safeOffset, appId || undefined, splitList(platform)?.flatMap((p) => (p === 'web' ? ['webapp', 'site'] : [p])))
-      : await this.service.search(q, safeLimit, safeOffset, {
-          platform: splitList(platform),
-          screenType: splitList(type),
-          state: splitList(state),
-          industry: splitList(industry),
-          style: splitList(style),
-          element: splitList(element),
-          apps: splitList(app),
-        }, literal === '1' || literal === 'true');
+      ? await this.service.searchScreenshotText(q, safeLimit, safeOffset, appId || undefined, splitList(platform)?.flatMap((p) => (p === 'web' ? ['webapp', 'site'] : [p])), filters)
+      : await this.service.search(q, safeLimit, safeOffset, filters, literal === '1' || literal === 'true', text || undefined);
+    // `brief=1` (the Search page): the apps, flows and patterns tabs only counted — each comes a batch at a time
+    // from /search-list — never every result sent in full.
+    if ((brief === '1' || brief === 'true') && mode !== 'text') {
+      const full = data as { apps?: unknown[]; flows?: unknown[]; patterns?: unknown[] };
+      return { success: true, data: { ...data, apps: [], flows: [], patterns: [], appTotal: full.apps?.length ?? 0, flowTotal: full.flows?.length ?? 0, patternTotal: full.patterns?.length ?? 0 } };
+    }
     return { success: true, data };
   }
 

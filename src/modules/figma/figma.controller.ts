@@ -134,6 +134,14 @@ export class FigmaController {
 
   // ─────────────────────────────────────────────────────────────── library
 
+  /** `color=red,blue`: only the apps of those brand colours (with `apps`, the ones in both); none, and nothing shows. */
+  private async coloured(apps: string[] | undefined, color?: string): Promise<string[] | undefined> {
+    const hues = (color ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+    if (!hues.length) return apps;
+    const ofHue = (await this.inspirations.appsOfHues(hues)).filter((id) => id !== '-no-app-');
+    return apps ? apps.filter((id) => ofHue.includes(id)) : ofHue;
+  }
+
   @Get('meta')
   meta(@Query('platform') platform: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply) {
     return this.respond(reply, async () => {
@@ -174,7 +182,9 @@ export class FigmaController {
       this.take(request, 'figma_apps');
       const onPlatform = await this.appIdsOn(on);
       const apps = (await this.loader.getApps()).filter((app) => onPlatform.has(app.id));
-      return apps.map((app) => ({ id: app.id, slug: app.slug, name: app.name, logo: app.logo ?? null })).sort((a, b) => a.name.localeCompare(b.name));
+      // Each app's brand colour (its logo's, worked out here once) — the plugin never reads every logo itself.
+      const hues = await this.loader.appHues();
+      return apps.map((app) => ({ id: app.id, slug: app.slug, name: app.name, logo: app.logo ?? null, hue: hues.get(app.id)?.hue ?? 'mono' })).sort((a, b) => a.name.localeCompare(b.name));
     });
   }
 
@@ -189,7 +199,7 @@ export class FigmaController {
       this.take(request, 'figma_search_screens', clean(query.q) ?? null);
       const apps = await this.search.appIndex();
       const app = await this.appFor(query.app, apps, on);
-      const some = appList(query.apps);
+      const some = await this.coloured(appList(query.apps), query.color);
       const { offset, limit } = pageArgs(query.offset, query.limit);
       const q = clean(query.q) ?? '';
       // A colour with no app on this platform: nothing to show, rather than everything.
@@ -237,7 +247,7 @@ export class FigmaController {
       const apps = await this.search.appIndex();
       const app = await this.appFor(query.app, apps, on);
       const { offset, limit } = pageArgs(query.offset, query.limit);
-      const some = appList(query.apps);
+      const some = await this.coloured(appList(query.apps), query.color);
       const flows = some && !some.length ? [] : (await this.search.flows({ query: clean(query.q), platform: on, category: clean(query.category), app, apps: some }, apps)).filter((flow) => flow.platform === on);
       const page = flows.slice(offset, offset + limit);
       return {
