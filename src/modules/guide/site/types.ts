@@ -269,6 +269,10 @@ export type ScreenSite = {
   heading?: string | null;
   /** The page's own name, typed when no page type fitted ("Integrations Hub"); a section carries its page's. */
   customName?: string | null;
+  /** A page only: the page whose top bar (and its menus) it shows, when the library keeps that bar there. */
+  navFrom?: string | null;
+  /** A page only: the page whose footer it shows, when the library keeps that footer there. */
+  footerFrom?: string | null;
 };
 
 /** The suggested categories. Free text is allowed, so this is not a closed set. */

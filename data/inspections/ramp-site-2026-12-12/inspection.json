@@ -1,0 +1,44 @@
+{
+  "app": "ramp",
+  "version": "2026-12-12",
+  "recording": "/Users/surendar-15488/works/demo/records/Sites/Ramp",
+  "startedAt": "2026-12-12T04:31:51.041Z",
+  "fixes": [
+    {
+      "do": "move",
+      "key": "1-16",
+      "to": "2-15",
+      "page": 2,
+      "what": "Navigation Menu \"Customers menu\"",
+      "why": "Customers/Partners menus belong to the US bar (page 2); UK bar's Customers has no menu",
+      "at": "2026-12-12T04:32:17.819Z"
+    },
+    {
+      "do": "move",
+      "key": "1-17",
+      "to": "2-16",
+      "page": 2,
+      "what": "Navigation Menu \"Partners menu\"",
+      "why": "Partners menu belongs to the US bar, not the UK bar",
+      "at": "2026-12-12T04:32:17.925Z"
+    }
+  ],
+  "notes": [
+    {
+      "note": "Pages 2-6 (About, Careers, Blog, Events, Product Releases) use a different top bar from the UK pages 1 and 7: Products, Customers, Partners, Resources (all with menus) + Pricing, versus UK Products, Resources, plain Customers, Pricing. The inspector treats them as the same bar (menu subset), so restore of rec 2-1 (US bar), 2-2 (US Products menu, 6 groups incl. Glass, differs 50% from UK 1-2) and 2-5 (US Resources menu, 88% similar) was refused as repeats. I moved the US Customers and Partners menus (formerly 1-16, 1-17) from page 1 to page 2 (now 2-15, 2-16). Someone should add the US navigation, Products and Resources menus to page 2 by hand.",
+      "at": "2026-12-12T04:32:28.483Z"
+    }
+  ],
+  "pages": {
+    "1": "UK home: hero, logos, features, how-it-works, testimonials, stats, features, FAQ, CTA, footer all match the recording. Has UK top bar with Products and Resources menus; US Customers/Partners menus moved off to page 2.",
+    "2": "About Us: hero, stats, reviews, values, press, logos, two CTAs, footer match the recording. Missing the US top bar and its Products/Resources menus (refused restore, noted); now holds US Customers and Partners menus.",
+    "3": "Careers: hero, content, FAQ, content match the recording; shares US bar and footer kept once on page 2.",
+    "4": "Blog: hero, CTA, Ramp news, Recently published match the recording; bar/footer kept once.",
+    "5": "Events and Webinars: hero, featured event, upcoming, on-demand, FAQ, CTA match the recording; bar/footer kept once.",
+    "6": "Product Releases: hero, most-used, all updates, go deeper, CTA match the recording; bar/footer kept once.",
+    "7": "UK Pricing: pricing, comparison sections, FAQ, CTA, footer match the recording; UK bar kept once on page 1."
+  },
+  "backup": "/Users/surendar-15488/works/demo/Plugin/motvin-backend/data/inspections/ramp-site-2026-12-12/backup",
+  "done": true,
+  "finishedAt": "2026-12-12T04:32:38.512Z"
+}

@@ -68,6 +68,8 @@ export interface InspirationScreen {
     pageUrl: string | null;
     heading?: string | null;
     customName?: string | null;
+    navFrom?: string | null;
+    footerFrom?: string | null;
   };
   hasAnalysis: boolean;
   downloadable: boolean;

@@ -596,7 +596,12 @@ function siteFacts(sidecar: Record<string, any>, platform: string, appId: string
     heading: kind === 'section' ? stringOrNull(sidecar.heading) : null,
     // The page's own name, typed in the recorder when no page type fitted ("Integrations Hub"); a section carries its page's.
     customName: stringOrNull(sidecar.customName)?.slice(0, 40) ?? null,
+    // A page whose top bar or footer the library keeps on another page ("pages/3", set by the review): which page.
+    ...(kind === 'page' ? { navFrom: pageIdOf(sidecar.navFrom), footerFrom: pageIdOf(sidecar.footerFrom) } : {}),
   };
+  function pageIdOf(v: unknown) {
+    return typeof v === 'string' && /^pages\/\d+$/.test(v) ? screenIdFor(platform, appId, `${file.slice(0, file.length - bucketRelFile.length)}${v}${extname(file)}`) : null;
+  }
 }
 
 /** The folders a website's pages and sections sit in, with one folder per page inside each. */
