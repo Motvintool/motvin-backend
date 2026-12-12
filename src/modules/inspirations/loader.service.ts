@@ -1,4 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { existsSync } from 'fs';
+import { hueOf, logoTint, type PaletteHue } from './logo-colour';
 import { ConfigService } from '@nestjs/config';
 import { mkdir, readFile, rename, stat, writeFile } from 'fs/promises';
 import { join, resolve, sep } from 'path';
@@ -66,6 +68,8 @@ export interface InspirationScreen {
     pageUrl: string | null;
     heading?: string | null;
     customName?: string | null;
+    navFrom?: string | null;
+    footerFrom?: string | null;
   };
   hasAnalysis: boolean;
   downloadable: boolean;
@@ -98,6 +102,9 @@ export interface InspirationApp {
   website: string | null;
   tagline: string | null;
   logo: string | null;
+  /** The logo's colour, "rgb(r, g, b)" or null for a colourless mark, and its hue (logo-colour.ts) — set once read. */
+  tint?: string | null;
+  hue?: PaletteHue;
   screenCount: number;
   flowCount: number;
   /** Screens and flows per platform the app is on. */
@@ -131,6 +138,8 @@ export interface InspirationFlow {
   kind?: string | null;
   /** Which capture this flow's screens belong to; null if it has none. */
   version?: string | null;
+  /** A section title (one screen, other flows under it): a heading in the app's flow map, never a flow (journeys.ts). */
+  heading?: boolean;
 }
 
 export interface InspirationPattern {
@@ -285,6 +294,11 @@ export class LoaderService implements OnModuleInit {
       if (abs.startsWith(screensRoot + sep)) {
         this.servableFiles.set(`screens/${screen.file}`, abs);
       }
+      // A long website page's other parts are served with it.
+      for (const part of (screen as { parts?: { file: string }[] }).parts ?? []) {
+        const partAbs = resolve(join(screensRoot, part.file));
+        if (partAbs.startsWith(screensRoot + sep)) this.servableFiles.set(`screens/${part.file}`, partAbs);
+      }
     }
     const storeRoot = resolve(join(this.root, STORE_DIR_NAME));
     for (const app of this.manifest.apps) {
@@ -344,6 +358,26 @@ export class LoaderService implements OnModuleInit {
 
   async getApps(): Promise<InspirationApp[]> {
     return (await this.getManifest()).apps;
+  }
+
+  /** Each app's logo colour and its hue (logo-colour.ts), worked out once per library version. */
+  private hues: { at: string; byApp: Promise<Map<string, { tint: string | null; hue: PaletteHue }>> } | null = null;
+  async appHues(): Promise<Map<string, { tint: string | null; hue: PaletteHue }>> {
+    const manifest = await this.getManifest();
+    if (this.hues?.at === manifest.generatedAt) return this.hues.byApp;
+    const byApp = (async () => {
+      const out = new Map<string, { tint: string | null; hue: PaletteHue }>();
+      for (const app of manifest.apps) {
+        const file = app.logo ? join(this.root, 'logos', app.logo.split('/').pop() ?? '') : null;
+        const tint = file && existsSync(file) ? await logoTint(file) : null;
+        out.set(app.id, { tint, hue: hueOf(tint) });
+        // On the app itself too, so every answer that sends an app sends its colour (the cards' tint, the filter).
+        Object.assign(app, { tint, hue: hueOf(tint) });
+      }
+      return out;
+    })();
+    this.hues = { at: manifest.generatedAt, byApp };
+    return byApp;
   }
 
   async getApp(slug: string): Promise<InspirationApp | null> {

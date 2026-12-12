@@ -6,6 +6,7 @@ import { IllustrationsModule } from './modules/illustrations/illustrations.modul
 import { InspirationsModule } from './modules/inspirations/inspirations.module';
 import { McpModule } from './modules/mcp/mcp.module';
 import { FigmaModule } from './modules/figma/figma.module';
+import { GuideModule } from './modules/guide/guide.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -22,6 +23,7 @@ import configuration from './config/configuration';
     InspirationsModule,
     McpModule,
     FigmaModule,
+    GuideModule,
   ],
   controllers: [],
 })

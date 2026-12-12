@@ -6,6 +6,8 @@
   "private": true,
   "license": "MIT",
   "scripts": {
+    "check:lists": "jest src/modules/answer-shapes.spec.ts src/modules/inspirations/list-rules.spec.ts src/modules/inspirations/menu-numbers.spec.ts",
+    "prebuild": "npm run check:lists",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",

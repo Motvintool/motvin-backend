@@ -10,6 +10,7 @@
  * counted, reported, and left out of the manifest.
  */
 
+import { isJourney } from './journeys';
 import {
   existsSync,
   closeSync,
@@ -20,7 +21,7 @@ import {
   statSync,
   writeFileSync,
 } from 'fs';
-import { basename, extname, join } from 'path';
+import { basename, dirname, extname, join } from 'path';
 
 // Sites (websites) are kept under screens/site: whole pages and their sections, never app screens.
 export const PLATFORMS = ['ios', 'webapp', 'site'] as const;
@@ -483,6 +484,13 @@ function listScreenFiles(appDir: string, excludeDirs?: Set<string>): string[] {
       for (const inner of listFiles(join(appDir, entry.name), IMAGE_EXT)) {
         grouped.push(`${entry.name}/${inner}`);
       }
+      // A website's pages and sections sit in a folder per page (`pages/Home/1.webp`, `sections/Home/1-1.webp`):
+      // that one more level is read too.
+      if (SITE_PAGE_FOLDERS.includes(entry.name)) {
+        for (const page of listDirs(join(appDir, entry.name))) {
+          for (const inner of listFiles(join(appDir, entry.name, page), IMAGE_EXT)) grouped.push(`${entry.name}/${page}/${inner}`);
+        }
+      }
     }
   }
 
@@ -588,11 +596,33 @@ function siteFacts(sidecar: Record<string, any>, platform: string, appId: string
     heading: kind === 'section' ? stringOrNull(sidecar.heading) : null,
     // The page's own name, typed in the recorder when no page type fitted ("Integrations Hub"); a section carries its page's.
     customName: stringOrNull(sidecar.customName)?.slice(0, 40) ?? null,
+    // A page whose top bar or footer the library keeps on another page ("pages/3", set by the review): which page.
+    ...(kind === 'page' ? { navFrom: pageIdOf(sidecar.navFrom), footerFrom: pageIdOf(sidecar.footerFrom) } : {}),
   };
+  function pageIdOf(v: unknown) {
+    return typeof v === 'string' && /^pages\/\d+$/.test(v) ? screenIdFor(platform, appId, `${file.slice(0, file.length - bucketRelFile.length)}${v}${extname(file)}`) : null;
+  }
+}
+
+/** The folders a website's pages and sections sit in, with one folder per page inside each. */
+export const SITE_PAGE_FOLDERS = ['pages', 'sections'];
+const PAGE_FOLDER_RE = new RegExp(`(^|/)(${SITE_PAGE_FOLDERS.join('|')})/[^/]+/([^/]+)$`);
+
+/** A page part's size, or null when it cannot be read. */
+function readDimensionsSafeForParts(file: string): { width: number; height: number } | null {
+  try {
+    const d = readDimensions(file);
+    return d && d.width && d.height ? d : null;
+  } catch {
+    return null;
+  }
 }
 
 export function screenIdFor(platform: string, appId: string, file: string): string {
-  const withoutExtension = file.slice(0, file.length - extname(file).length);
+  // A page's folder is only for finding it in Finder: `pages/Home/1` keeps the id of `pages/1`, `sections/Home/1-1`
+  // that of `sections/1-1`, so renaming or moving a page's folder never changes an id, a link or a save.
+  const unfiled = file.replace(PAGE_FOLDER_RE, '$1$2/$3');
+  const withoutExtension = unfiled.slice(0, unfiled.length - extname(unfiled).length);
   const slug = withoutExtension.split('/').filter(Boolean).join('-');
   return `${appId}-${platform}-${slug}`;
 }
@@ -676,6 +706,8 @@ export function buildInspirationsManifest(root: string): BuildReport {
         // legacy bucket).
         const { file, bucketRelFile, bucketRoot } = entry;
         const base = basename(bucketRelFile, extname(bucketRelFile));
+        // A long website page's other parts ("7.part2.webp") belong to its page (read from its sidecar below).
+        if (platform === 'site' && /\.part\d+$/.test(base)) continue;
         // `onboarding/1.png` → flow "onboarding". A loose file has no flow.
         const flowFolder = bucketRelFile.includes('/') ? bucketRelFile.split('/')[0] : null;
         const id = screenIdFor(platform, appId, file);
@@ -697,6 +729,25 @@ export function buildInspirationsManifest(root: string): BuildReport {
         // is one.
         const sidecarPath = join(bucketRoot, `${bucketRelFile.slice(0, bucketRelFile.length - extname(bucketRelFile).length)}.json`);
         const sidecar = readJson<any>(sidecarPath, {});
+        // A website page taller than WebP holds is saved in parts, top to bottom: the screen is the whole page
+        // (its height is all the parts'), and `parts` lists each picture for the viewer to stack.
+        let parts: { file: string; url: string; width: number; height: number }[] | undefined;
+        if (platform === 'site' && Array.isArray(sidecar.parts) && sidecar.parts.length) {
+          const folder = file.slice(0, file.length - basename(file).length);
+          const list = [{ name: basename(file), abs }, ...sidecar.parts.filter((f: unknown) => typeof f === 'string' && /^[^/\\]+$/.test(f as string)).map((f: string) => ({ name: f, abs: join(dirname(abs), f) }))];
+          const read = list.map((p) => ({ ...p, dims: existsSync(p.abs) ? readDimensionsSafeForParts(p.abs) : null }));
+          const missing = read.filter((p) => !p.dims).map((p) => p.name);
+          if (missing.length) problems.push(`${platform}/${appId}/${file}: page parts missing or unreadable: ${missing.join(', ')}`);
+          else {
+            parts = read.map((p) => ({
+              file: `${platform}/${appId}/${folder}${p.name}`,
+              url: `/api/inspirations/screens/${platform}/${appId}/${`${folder}${p.name}`.split('/').map(encodeURIComponent).join('/')}?v=${Math.floor(statSync(p.abs).mtimeMs / 1000).toString(36)}`,
+              width: p.dims!.width,
+              height: p.dims!.height,
+            }));
+            dimensions = { width: dimensions.width, height: parts.reduce((n, p) => n + p.height, 0) };
+          }
+        }
         // A legacy screen's OWN recorded capture date decides its version
         // when it has one — falling back to the app's single source record
         // only when it doesn't — so a later ingest overwriting that shared
@@ -785,10 +836,11 @@ export function buildInspirationsManifest(root: string): BuildReport {
           // writes a new frame to the same path. The file's modification time
             // in the query makes every republish a new URL, so a browser never
             // keeps showing the frame that was there before.
-            url: `/api/inspirations/screens/${platform}/${appId}/${file}?v=${Math.floor(statSync(abs).mtimeMs / 1000).toString(36)}`,
+            url: `/api/inspirations/screens/${platform}/${appId}/${file.split('/').map(encodeURIComponent).join('/')}?v=${Math.floor(statSync(abs).mtimeMs / 1000).toString(36)}`,
             width: dimensions.width,
             height: dimensions.height,
             bytes: statSync(abs).size,
+            ...(parts ? { parts } : {}),
             platform,
             screenType,
             // Every type the screen is, the main one first — what filters and patterns match on.
@@ -960,6 +1012,10 @@ export function buildInspirationsManifest(root: string): BuildReport {
     }
     flow.parentId = parent && parentId !== flow.id && parent.appId === flow.appId ? parentId : null;
   }
+  // A section title: one screen of its own with other flows under it (Home, Images…). It stays in the list, as the
+  // app page's flow map is drawn from it, but it is a heading there, never a flow (journeys.ts).
+  const hasBranches = new Set(publishedFlows.map((flow) => flow.parentId).filter(Boolean));
+  for (const flow of publishedFlows) (flow as { heading?: boolean }).heading = flow.screenIds.length <= 1 && hasBranches.has(flow.id);
 
   /**
    * The versions an app's screens are grouped into: one per distinct
@@ -1051,7 +1107,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
         logo: logo ? `/api/inspirations/logos/${logo}` : null,
         // A website counts its pages: its sections are parts of those pages, not more of them.
         screenCount: appScreens.filter((s) => s.site?.kind !== 'section').length,
-        flowCount: publishedFlows.filter((f) => f.appId === appId).length,
+        flowCount: publishedFlows.filter((f) => f.appId === appId && isJourney(f)).length,
         // The same counts per platform it is on: an app on iOS and the web is shown with the count of the
         // section it is seen in (Claude in Webs: its web screens), never the two added together.
         platformCounts: Object.fromEntries(
@@ -1059,7 +1115,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
             p,
             {
               screens: appScreens.filter((s) => s.platform === p && s.site?.kind !== 'section').length,
-              flows: publishedFlows.filter((f) => f.appId === appId && f.platform === p).length,
+              flows: publishedFlows.filter((f) => f.appId === appId && f.platform === p && isJourney(f)).length,
             },
           ]),
         ),
@@ -1130,7 +1186,7 @@ export function buildInspirationsManifest(root: string): BuildReport {
     counts: {
       apps: apps.length,
       screens: screens.filter((s) => !s.site).length,
-      flows: publishedFlows.length,
+      flows: publishedFlows.filter(isJourney).length,
       patterns: patterns.length,
       // Screens that show at least one element, each once.
       'ui-elements': screens.filter((s) => s.elements.length > 0).length,

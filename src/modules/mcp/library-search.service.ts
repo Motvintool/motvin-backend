@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isJourney } from '../inspirations/journeys';
 import { InspirationsService } from '../inspirations/inspirations.service';
 import { InspirationApp, InspirationFlow, InspirationScreen, LoaderService } from '../inspirations/loader.service';
 import { arrange } from './mcp-ranking';
@@ -150,7 +151,8 @@ export class LibrarySearchService {
    * match the words first, then flows whose own name or summary does.
    */
   async flows(args: { query?: string; platform: 'ios' | 'webapp'; category?: string; app?: InspirationApp; apps?: string[] }, apps: Map<string, InspirationApp>): Promise<InspirationFlow[]> {
-    let flows = await this.inspirations.getFlows(args.category, args.platform);
+    // Flows only, never section titles (journeys.ts), so every total matches the site's.
+    let flows = (await this.inspirations.getFlows(args.category, args.platform)).filter(isJourney);
     if (args.app) flows = flows.filter((flow) => flow.appId === args.app.id);
     else if (args.apps) flows = flows.filter((flow) => args.apps.includes(flow.appId));
 

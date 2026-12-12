@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'async_hooks';
+import { isJourney } from '../inspirations/journeys';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -42,6 +43,9 @@ const LIMITS = {
   images: 8,
   defaultFlows: 8,
   maxFlows: 20,
+  /** list_apps / list_patterns: names only, a page at a time. */
+  defaultNames: 30,
+  maxNames: 60,
   /** Flows that get step previews, and steps per flow. */
   flowImages: 4,
   flowSteps: 3,
@@ -49,6 +53,12 @@ const LIMITS = {
   detailWidth: 720,
   textChars: 1500,
 };
+
+/** One page of a list, and where the next starts (null at the end) — every tool answers a batch, never the whole. */
+function pageOf<T>(list: T[], offset = 0, limit = 10) {
+  const items = list.slice(offset, offset + limit);
+  return { items, total: list.length, offset, next_offset: offset + items.length < list.length ? offset + items.length : null };
+}
 
 const INSTRUCTIONS = `Motvin is a library of real product UI: screens and multi-step flows captured from shipped apps, organised by platform.
 Three platforms never mix — "ios" (iPhone apps), "webapp" (signed-in web applications) and "site" (marketing websites, kept as whole pages and their sections). Every search names one platform; to compare platforms, call once per platform.
@@ -253,6 +263,7 @@ export class McpToolsService {
           category: z.string().optional().describe('A flow category from get_taxonomy: authentication, checkout, creation, discovery, onboarding, search, settings.'),
           app: z.string().optional().describe('An app id or slug from list_apps.'),
           limit: z.number().int().min(1).max(LIMITS.maxFlows).default(LIMITS.defaultFlows),
+          offset: z.number().int().min(0).default(0).describe('For the next page: the next_offset of the previous result.'),
           include_images: z.boolean().default(true).describe(`Attach previews of the first ${LIMITS.flowSteps} steps of the first ${LIMITS.flowImages} flows.`),
         },
       },
@@ -267,8 +278,9 @@ export class McpToolsService {
         const query = (args.query ?? '').trim();
         const flows = await this.search.flows({ query, platform: args.platform, category: args.category, app }, apps);
 
-        const total = flows.length;
-        const page = flows.slice(0, args.limit);
+        const paged = pageOf(flows, args.offset ?? 0, args.limit);
+        const total = paged.total;
+        const page = paged.items;
         const items = page.map((flow) => this.flowItem(flow, apps));
         const label = PLATFORM_LABEL[args.platform];
         const filters = describeFilters({ category: args.category, app: app?.name });
@@ -277,7 +289,7 @@ export class McpToolsService {
         if (!page.length) {
           lines.push(`No ${label} flows${query ? ` match "${query}"` : ''}${filters}. Try other words, drop the category, or another platform (one call each).`);
         } else {
-          lines.push(`${total} ${label} flows${query ? ` match "${query}"` : ''}${filters}. Showing ${page.length}.`);
+          lines.push(`${total} ${label} flows${query ? ` match "${query}"` : ''}${filters}. Showing ${paged.offset + 1}–${paged.offset + page.length}.${paged.next_offset !== null ? ` More with offset ${paged.next_offset}.` : ''}`);
         }
 
         const content: Content[] = [text(lines.join('\n'))];
@@ -306,7 +318,7 @@ export class McpToolsService {
             }
           }
         }
-        return { content, structuredContent: { platform: args.platform, query: query || null, total, flows: items } };
+        return { content, structuredContent: { platform: args.platform, query: query || null, total, offset: paged.offset, next_offset: paged.next_offset, flows: items } };
       },
     );
   }
@@ -325,6 +337,7 @@ export class McpToolsService {
           platform: platformSchema,
           app: z.string().optional().describe('An app id or slug from list_apps.'),
           limit: z.number().int().min(1).max(LIMITS.maxScreens).default(LIMITS.defaultScreens),
+          offset: z.number().int().min(0).default(0).describe('For the next page: the next_offset of the previous result.'),
           include_images: z.boolean().default(true),
         },
       },
@@ -332,33 +345,39 @@ export class McpToolsService {
         const apps = await this.appIndex();
         const app = args.app ? apps.get(args.app.toLowerCase()) : undefined;
         if (args.app && !app) return this.fail(`Unknown app "${args.app}". list_apps gives the ids.`);
+        const offset = args.offset ?? 0;
 
         if (args.platform === 'site') {
-          // Sites have no printed-text index: their pages and sections are matched on headings and names instead.
+          // Sites: the words printed on their sections (a page's text is its sections'), and any whose heading or
+          // name says it — a section whose text could not be read is still found by its heading.
           const phrase = args.query.toLowerCase();
+          const read = await this.inspirations.searchScreenshotText(args.query, 100000, 0, app?.id, ['site']);
           const all = [...(await this.inspirations.getSiteScreens('page', '', 10000)), ...(await this.inspirations.getSiteScreens('section', '', 10000))];
-          const hits = all.filter((screen) => (!app || screen.appId === app.id) && `${screen.site?.heading ?? ''} ${screen.name ?? ''} ${screen.description ?? ''}`.toLowerCase().includes(phrase));
-          const shown = hits.slice(0, args.limit);
+          const named = all.filter((screen) => (!app || screen.appId === app.id) && `${screen.site?.heading ?? ''} ${screen.name ?? ''} ${screen.description ?? ''}`.toLowerCase().includes(phrase));
+          const hits = [...read.screens, ...named.filter((screen) => !read.screens.some((hit) => hit.id === screen.id))];
+          const paged = pageOf(hits, offset, args.limit);
+          const shown = paged.items;
           const items = shown.map((screen) => this.screenItem(screen, apps));
           const content: Content[] = [
             text(
               shown.length
-                ? `${hits.length === 1 ? '1 Sites page or section has' : `${hits.length} Sites pages and sections have`} "${args.query}" in ${hits.length === 1 ? 'its' : 'their'} heading or name${app ? ` in ${app.name}` : ''} (Sites have no full-text index). Showing ${shown.length}.`
-                : `No Sites page or section has "${args.query}" in its heading or name${app ? ` in ${app.name}` : ''}. Sites have no full-text index; search_screens with platform "site" matches page and section types.`,
+                ? `${hits.length === 1 ? '1 Sites section shows' : `${hits.length} Sites sections and pages show`} "${args.query}"${app ? ` in ${app.name}` : ''}. Showing ${shown.length}.`
+                : `No Sites section shows "${args.query}"${app ? ` in ${app.name}` : ''}.`,
             ),
           ];
           await this.appendScreens(content, shown, items, args.include_images, LIMITS.previewWidth);
-          return { content, structuredContent: { platform: 'site', query: args.query, total: hits.length, screens: items } };
+          return { content, structuredContent: { platform: 'site', query: args.query, total: hits.length, offset, next_offset: paged.next_offset, screens: items } };
         }
-        // The text search is not platform-aware, so it is asked for a generous page and narrowed here.
-        const result = await this.inspirations.searchScreenshotText(args.query, 200, 0, app?.id);
+        // On the one platform asked for, so another's matches never fill the page first.
+        const result = await this.inspirations.searchScreenshotText(args.query, 100000, 0, app?.id, [args.platform]);
         // Every hit matches the phrase equally, so the ordering alone decides who comes first.
         const onPlatform = arrange(
           this.onPlatform(result.screens, args.platform).map((screen) => ({ screen, score: 1 })),
           args.query,
           app ? Infinity : 1,
         );
-        const screens = onPlatform.slice(0, args.limit);
+        const textPage = pageOf(onPlatform, offset, args.limit);
+        const screens = textPage.items;
         const items = screens.map((screen) => this.screenItem(screen, apps));
         const label = PLATFORM_LABEL[args.platform];
 
@@ -370,7 +389,7 @@ export class McpToolsService {
           ),
         ];
         await this.appendScreens(content, screens, items, args.include_images, LIMITS.previewWidth);
-        return { content, structuredContent: { platform: args.platform, query: args.query, total: onPlatform.length, screens: items } };
+        return { content, structuredContent: { platform: args.platform, query: args.query, total: onPlatform.length, offset, next_offset: textPage.next_offset, screens: items } };
       },
     );
   }
@@ -547,6 +566,8 @@ export class McpToolsService {
           platform: platformSchema.optional(),
           industry: z.string().optional().describe('An industry from get_taxonomy.'),
           query: z.string().optional().describe('A word in the app name or tagline.'),
+          limit: z.number().int().min(1).max(LIMITS.maxNames).default(LIMITS.defaultNames),
+          offset: z.number().int().min(0).default(0).describe('For the next page: the next_offset of the previous result.'),
         },
       },
       async (args) => {
@@ -556,14 +577,15 @@ export class McpToolsService {
           const needle = args.query.toLowerCase();
           apps = apps.filter((app) => `${app.name} ${app.tagline ?? ''} ${app.slug}`.toLowerCase().includes(needle));
         }
-        const items = apps.map((app) => this.appItem(app, args.platform));
+        const appsPage = pageOf(apps, args.offset ?? 0, args.limit ?? LIMITS.defaultNames);
+        const items = appsPage.items.map((app) => this.appItem(app, args.platform));
         const where = args.platform ? ` on ${PLATFORM_LABEL[args.platform]}` : '';
         const lines = [
           // Named as what they are on that platform: "24 web apps", "1 site"; with no platform, every kind.
-          `${plural(items.length, args.platform === 'site' ? 'site' : args.platform === 'webapp' ? 'web app' : 'app')}${args.platform === 'ios' ? where : ''}${args.industry ? ` in ${args.industry}` : ''}${args.query ? ` matching "${args.query}"` : ''}.`,
-          ...items.map((app) => `- ${app.name} (id: ${app.id}) · ${app.industry} · ${app.platforms.map((p) => PLATFORM_LABEL[p as Platform] ?? p).join(' + ')} · ${app.platforms.length === 1 && app.platforms[0] === 'site' ? `${app.screens} pages` : `${app.screens} screens, ${app.flows} flows`}${app.tagline ? ` — ${app.tagline}` : ''}`),
+          `${plural(appsPage.total, args.platform === 'site' ? 'site' : args.platform === 'webapp' ? 'web app' : 'app')}${args.platform === 'ios' ? where : ''}${args.industry ? ` in ${args.industry}` : ''}${args.query ? ` matching "${args.query}"` : ''}. Showing ${appsPage.offset + 1}–${appsPage.offset + items.length}.${appsPage.next_offset !== null ? ` More with offset ${appsPage.next_offset}.` : ''}`,
+          ...items.map((app) => `- ${app.name} (id: ${app.id}) · ${app.industry} · ${app.platforms.map((p) => PLATFORM_LABEL[p as Platform] ?? p).join(' + ')} · ${args.platform === 'site' || (app.platforms.length === 1 && app.platforms[0] === 'site') ? `${app.screens} pages` : `${app.screens} screens, ${app.flows} flows`}${app.tagline ? ` — ${app.tagline}` : ''}`),
         ];
-        return { content: [text(lines.join('\n'))], structuredContent: { platform: args.platform ?? null, apps: items } };
+        return { content: [text(lines.join('\n'))], structuredContent: { platform: args.platform ?? null, total: appsPage.total, offset: appsPage.offset, next_offset: appsPage.next_offset, apps: items } };
       },
     );
   }
@@ -599,7 +621,8 @@ export class McpToolsService {
         const siteSections = onPlatform.filter((screen) => screen.site?.kind === 'section');
         const isSite = sitePages.length > 0 || siteSections.length > 0;
         const screens = isSite ? sitePages : onPlatform;
-        const flows = isSite ? [] : found.flows.filter((flow) => flow.platform === args.platform);
+        // Flows only, never section titles (journeys.ts): the count the site shows for this app.
+        const flows = isSite ? [] : found.flows.filter((flow) => flow.platform === args.platform && isJourney(flow));
         const types: Record<string, number> = {};
         for (const screen of screens) {
           const type = isSite ? screen.site?.pageType ?? 'other' : screen.screenType;
@@ -649,6 +672,8 @@ export class McpToolsService {
         inputSchema: {
           category: z.string().optional(),
           platform: platformSchema.optional().describe('Count only this platform\'s screens. Without it, each pattern\'s screens are counted per platform.'),
+          limit: z.number().int().min(1).max(LIMITS.maxNames).default(LIMITS.defaultNames),
+          offset: z.number().int().min(0).default(0).describe('For the next page: the next_offset of the previous result.'),
         },
       },
       async (args) => {
@@ -658,7 +683,7 @@ export class McpToolsService {
         }
         const platformOf = (id: string) => (/-(ios|webapp|site)-versions-/.exec(id)?.[1] ?? null) as Platform | null;
         const patterns = await this.inspirations.getPatterns(args.category);
-        const items = patterns
+        const all = patterns
           .map((pattern) => {
             const byPlatform = new Map(countBy(pattern.screenIds.map(platformOf).filter((platform): platform is Platform => Boolean(platform))));
             return {
@@ -673,15 +698,17 @@ export class McpToolsService {
             };
           })
           .filter((pattern) => !args.platform || pattern.screens > 0);
+        const patternsPage = pageOf(all, args.offset ?? 0, args.limit ?? LIMITS.defaultNames);
+        const items = patternsPage.items;
         const split = (pattern: (typeof items)[number]) =>
           args.platform
             ? `${pattern.screens} ${PLATFORM_LABEL[args.platform]} screens`
             : `${pattern.screens} screens (${Object.entries(pattern.screens_by_platform).map(([platform, count]) => `${PLATFORM_LABEL[platform as Platform] ?? platform} ${count}`).join(', ')})`;
         const lines = [
-          `${plural(items.length, 'pattern')}${args.platform ? ` on ${PLATFORM_LABEL[args.platform]}` : ''}${args.category ? ` in ${args.category}` : ''}.`,
+          `${plural(patternsPage.total, 'pattern')}${args.platform ? ` on ${PLATFORM_LABEL[args.platform]}` : ''}${args.category ? ` in ${args.category}` : ''}. Showing ${patternsPage.offset + 1}–${patternsPage.offset + items.length}.${patternsPage.next_offset !== null ? ` More with offset ${patternsPage.next_offset}.` : ''}`,
           ...items.map((pattern) => `- ${pattern.name} (slug: ${pattern.slug}) · ${pattern.category} · ${split(pattern)} — ${pattern.description}`),
         ];
-        return { content: [text(lines.join('\n'))], structuredContent: { patterns: items } };
+        return { content: [text(lines.join('\n'))], structuredContent: { total: patternsPage.total, offset: patternsPage.offset, next_offset: patternsPage.next_offset, patterns: items } };
       },
     );
   }
@@ -698,6 +725,7 @@ export class McpToolsService {
           pattern: z.string().min(1).describe('A pattern slug from list_patterns.'),
           platform: platformSchema,
           limit: z.number().int().min(1).max(LIMITS.maxScreens).default(LIMITS.defaultScreens),
+          offset: z.number().int().min(0).default(0).describe('For the next page: the next_offset of the previous result.'),
           include_images: z.boolean().default(true),
         },
       },
@@ -706,7 +734,8 @@ export class McpToolsService {
         if (!found) return this.fail(`No pattern with slug "${args.pattern}". list_patterns gives the slugs.`);
         const apps = await this.appIndex();
         const onPlatform = diversify(this.onPlatform(found.screens, args.platform));
-        const screens = onPlatform.slice(0, args.limit);
+        const patternPage = pageOf(onPlatform, args.offset ?? 0, args.limit);
+        const screens = patternPage.items;
         const items = screens.map((screen) => this.screenItem(screen, apps));
         const label = PLATFORM_LABEL[args.platform];
 
@@ -727,6 +756,8 @@ export class McpToolsService {
             pattern: { slug: found.pattern.slug, name: found.pattern.name, category: found.pattern.category, description: found.pattern.description, tags: found.pattern.tags },
             platform: args.platform,
             total: onPlatform.length,
+            offset: patternPage.offset,
+            next_offset: patternPage.next_offset,
             screens: items,
           },
         };
@@ -903,7 +934,8 @@ export class McpToolsService {
     const app = apps.get(screen.appId.toLowerCase());
     return {
       id: screen.id,
-      name: screen.name,
+      // A site's header menu by its own name ("Watch menu"), as the site's page lists it, not the generic type.
+      name: screen.site?.sectionType === 'nav-menu' && (screen.site as { heading?: string | null }).heading ? String((screen.site as { heading?: string | null }).heading) : screen.name,
       app: app ? { id: app.id, name: app.name, slug: app.slug } : { id: screen.appId, name: screen.appId, slug: screen.appId },
       platform: screen.platform,
       screen_type: screen.screenType,
@@ -919,9 +951,10 @@ export class McpToolsService {
       captured_at: screen.capturedAt ?? null,
       // Full-resolution file only where the licence allows a download, matching the 403 on the image route.
       image_url: screen.downloadable ? `${this.apiUrl}${screen.url}` : null,
+      // On its own platform's page: an app on iOS and the web (Duolingo) would otherwise open on iOS behind it.
       page_url: screen.site
-        ? `${this.siteUrl}/inspirations/app/${encodeURIComponent(app?.slug ?? screen.appId)}?screen=${encodeURIComponent(screen.id)}`
-        : `${this.siteUrl}/inspirations/screens?screen=${encodeURIComponent(screen.id)}`,
+        ? `${this.siteUrl}/inspirations/app/${encodeURIComponent(app?.slug ?? screen.appId)}?platform=site&screen=${encodeURIComponent(screen.id)}`
+        : `${this.siteUrl}/inspirations/screens?${screen.platform === 'ios' ? '' : 'platform=web&'}screen=${encodeURIComponent(screen.id)}`,
       ...(screen.site ? { site: { kind: screen.site.kind, page_type: screen.site.pageType ?? null, section_type: screen.site.sectionType ?? null, url: screen.site.pageUrl ?? null } } : {}),
       downloadable: screen.downloadable,
       attribution: screen.source?.attribution ?? app?.attribution ?? null,
@@ -941,7 +974,7 @@ export class McpToolsService {
       steps: flow.screenIds.length,
       screen_ids: flow.screenIds,
       parent_id: flow.parentId ?? null,
-      page_url: `${this.siteUrl}/inspirations/flows?flow=${encodeURIComponent(flow.id)}`,
+      page_url: `${this.siteUrl}/inspirations/flows?${flow.platform === 'ios' ? '' : 'platform=web&'}flow=${encodeURIComponent(flow.id)}`,
     };
   }
 
@@ -958,7 +991,8 @@ export class McpToolsService {
       flows: counts?.flows ?? app.flowCount,
       latest_capture: app.currentVersion ?? null,
       logo_url: app.logo ? `${this.apiUrl}${app.logo}` : null,
-      page_url: `${this.siteUrl}/inspirations/app/${encodeURIComponent(app.slug)}`,
+      // The app's page on the platform asked about (its site, its web app), not its first one.
+      page_url: `${this.siteUrl}/inspirations/app/${encodeURIComponent(app.slug)}${platform && platform !== 'ios' && app.platforms.length > 1 ? `?platform=${platform}` : ''}`,
     };
   }
 

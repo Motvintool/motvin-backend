@@ -1,0 +1,38 @@
+{
+  "app": "stripe",
+  "version": "2026-12-12",
+  "recording": "/Users/surendar-15488/works/demo/records/Sites/Stripe",
+  "startedAt": "2026-12-12T02:05:31.124Z",
+  "fixes": [
+    {
+      "do": "restore",
+      "from": "2-9",
+      "key": "2-9",
+      "page": 2,
+      "what": "Footer",
+      "why": "About has its own small footer: India (English), the copyright and the logo, not Home's big link footer",
+      "at": "2026-12-12T05:40:24.558Z"
+    }
+  ],
+  "notes": [
+    {
+      "note": "Footers: Home 1-17 is the India footer, Blog 4-11 is the US footer; the Pricing recording footer matches 4-11 (94%) while About's recorded footer is only a bottom strip (India (English) + copyright), not a full footer. No fix made: shared footers are kept once and I cannot tell which is right.",
+      "at": "2026-12-12T02:06:11.226Z"
+    },
+    {
+      "note": "Types differ from the recording but look plausible: 1-8 cta (rec content, Sessions banner), 6-16 pricing (rec content, Custom pricing), 6-17 content (rec stats, Forrester report promo). Left as is.",
+      "at": "2026-12-12T02:06:12.233Z"
+    }
+  ],
+  "pages": {
+    "1": "Home: India top bar, 4 menus, hero, features, Sessions banner, stats, enterprise/startup/SaaS/stack features, blog, cta, India footer. Matches recording; only 1-8 type differs (cta vs content).",
+    "2": "About: hero (architectural drawing, mostly white as recorded), content, cta. Shares Home's bar and menus (kept once); footer kept once. Matches recording.",
+    "3": "Careers: own stripe careers bar (Opportunity, Compatibility, Emerging talent, Open roles), hero, content, logos, stats, content, faq, cta. Matches recording; footer kept once.",
+    "4": "Blog: shares Home bar and menus (same menus recorded); hero, blog lists, subscribe cta, US footer 4-11 which is the kept-once footer. Matches recording.",
+    "5": "Contact Sales: own minimal bar (logo + Sign up over colour stripes), contact piece, footer. Matches recording.",
+    "6": "Pricing: hero, features, pricing sections, custom pricing, 326% ROI report, logos, faq, cta. Shares Home bar; footer kept once. Matches recording; 6-16 and 6-17 types differ but plausible."
+  },
+  "backup": "/Users/surendar-15488/works/demo/Plugin/motvin-backend/data/inspections/stripe-site-2026-12-12/backup",
+  "done": true,
+  "finishedAt": "2026-12-12T02:06:19.968Z"
+}

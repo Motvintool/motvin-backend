@@ -40,7 +40,7 @@ import { LoaderService } from './loader.service';
 type ImageOps = {
   metadata(): Promise<{ width?: number; height?: number }>;
   extract(region: { left: number; top: number; width: number; height: number }): ImageOps;
-  resize(width: number, height: number, options?: { fit?: string }): ImageOps;
+  resize(width: number, height: number, options?: { fit?: string; withoutEnlargement?: boolean }): ImageOps;
   removeAlpha(): ImageOps;
   toColourspace(space: string): ImageOps;
   raw(): ImageOps;
@@ -51,6 +51,8 @@ type ImageOps = {
 // sharp's types sit behind its package "exports", which this project's module resolution does not read.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const sharp: (input: string | Buffer) => ImageOps = require('sharp');
+// The same sharp, with the density an SVG logo is drawn at.
+const sharpLogo = sharp as unknown as (input: Buffer, options?: { density?: number }) => ImageOps;
 
 /**
  * How bright (0–1, perceived) the bottom of a screenshot can be and still
@@ -242,6 +244,9 @@ export class InspirationsAdminService {
 
         for (const entryFile of listAppScreenFiles(appDir)) {
           const { file: f, bucketRelFile, bucketRoot } = entryFile;
+          // A long website page's other parts ("7.part2.webp") are pieces of its page, not screens of their own:
+          // the build skips them the same way (manifest.builder), so they'd only show here as "held back".
+          if (platform === 'site' && /\.part\d+$/.test(basename(bucketRelFile, extname(bucketRelFile)))) continue;
           const abs = join(bucketRoot, bucketRelFile);
           const id = screenIdFor(platform, appId, f);
           const sidecar = readJson<Record<string, unknown> | null>(
@@ -958,7 +963,11 @@ export class InspirationsAdminService {
 
   // ─── Logos ────────────────────────────────────────────────────────────────
 
-  uploadLogo(appIdRaw: string, fileNameRaw: string, body: Buffer) {
+  /**
+   * An app's logo. Whatever it comes in as (PNG, JPEG, SVG, WebP…), it is stored as one WebP, `<app>.webp`, no
+   * bigger than 512 px a side, so the library holds one format and every logo is small.
+   */
+  async uploadLogo(appIdRaw: string, fileNameRaw: string, body: Buffer) {
     const appId = this.assertSlug(appIdRaw, 'app');
     const { ext } = this.assertFileName(fileNameRaw, LOGO_EXT);
 
@@ -968,34 +977,32 @@ export class InspirationsAdminService {
     if (ext === '.svg') {
       const text = body.toString('utf-8');
       if (!/<svg[\s>]/i.test(text)) throw new BadRequestException('That file is not an SVG');
-      // An SVG is a document: scripts and handlers in one would run wherever
-      // the mark is rendered, so they are refused rather than sanitised.
+      // An SVG is a document: scripts and handlers in one are refused rather than sanitised, even though it is
+      // only ever drawn to a picture here.
       if (/<script[\s>]|\son\w+\s*=/i.test(text)) {
         throw new BadRequestException('SVG contains script or event handlers');
       }
     }
 
-    const target = this.inStore('logos', `${appId}${ext}`);
+    const target = this.inStore('logos', `${appId}.webp`);
     mkdirSync(this.inStore('logos'), { recursive: true });
-    writeFileSync(target, body);
-
-    if (ext !== '.svg') {
-      // Validate after writing so the header can be read from disk, and undo
-      // the write if the file turns out not to be an image.
-      const dims = readDimensionsSafe(target);
-      if (!dims) {
-        rmSync(target, { force: true });
-        throw new BadRequestException('That file is not a readable image');
-      }
+    try {
+      // An SVG is drawn sharp enough for 512 px; a picture is only ever made smaller, never stretched.
+      await sharpLogo(body, ext === '.svg' ? { density: 300 } : undefined)
+        .resize(512, 512, { fit: 'inside', withoutEnlargement: ext !== '.svg' })
+        .webp({ quality: 90 })
+        .toFile(target);
+    } catch {
+      rmSync(target, { force: true });
+      throw new BadRequestException('That file is not a readable image');
     }
 
-    // One mark per app: drop any other extension so the manifest cannot pick
-    // up a stale file.
+    // One mark per app: drop any other format so the manifest cannot pick up a stale file.
     for (const other of LOGO_EXT) {
-      if (other !== ext) rmSync(this.inStore('logos', `${appId}${other}`), { force: true });
+      if (other !== '.webp') rmSync(this.inStore('logos', `${appId}${other}`), { force: true });
     }
 
-    return { logo: `${appId}${ext}`, report: this.rebuild() };
+    return { logo: `${appId}.webp`, report: this.rebuild() };
   }
 
   // ─── Store screenshots ────────────────────────────────────────────────────
