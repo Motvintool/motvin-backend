@@ -61,6 +61,27 @@ export default () => ({
     },
   },
 
+  // Motvin Studio's Google Drive, connected once (src/modules/studio-drive). Needs the Google OAuth client the site's
+  // Google sign-in uses (motvin-prod › APIs & Services › Credentials › Web client), with this server's callback
+  // added to its Authorized redirect URIs. Unset client id or secret turns it off: Studio then connects Drive in the
+  // browser and asks again every hour.
+  studioDrive: {
+    clientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',
+    clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
+    // Encrypts the saved refresh tokens and signs the Connect window's state. Changing it disconnects everyone.
+    secret: process.env.STUDIO_DRIVE_SECRET || process.env.MCP_TOKEN_SECRET || '',
+    // Where connections are saved. Must be on a disk that survives deploys. Empty = <DATA_ROOT>/.studio-drive.json.
+    file: process.env.STUDIO_DRIVE_FILE || '',
+    redirectUri:
+      process.env.STUDIO_DRIVE_REDIRECT_URI ||
+      `${(process.env.MCP_ISSUER_URL || (isProduction ? 'https://api.motvin.com' : localApi)).replace(/\/+$/, '')}/api/studio/drive/callback`,
+    // Studio pages allowed to receive the Connect window's answer.
+    webOrigins: (process.env.STUDIO_DRIVE_WEB_ORIGINS || (isProduction ? 'https://motvin.com,https://www.motvin.com' : `${localWeb},http://localhost:3011`))
+      .split(',')
+      .map((origin) => origin.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  },
+
   // Cache configuration
   cache: {
     maxCollections: parseInt(process.env.CACHE_MAX_COLLECTIONS, 10) || 50,

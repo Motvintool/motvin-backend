@@ -7,6 +7,7 @@ import { InspirationsModule } from './modules/inspirations/inspirations.module';
 import { McpModule } from './modules/mcp/mcp.module';
 import { FigmaModule } from './modules/figma/figma.module';
 import { GuideModule } from './modules/guide/guide.module';
+import { StudioDriveModule } from './modules/studio-drive/studio-drive.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -24,6 +25,7 @@ import configuration from './config/configuration';
     McpModule,
     FigmaModule,
     GuideModule,
+    StudioDriveModule,
   ],
   controllers: [],
 })

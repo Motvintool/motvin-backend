@@ -38,8 +38,11 @@ const OTHER_LIBRARIES: Record<string, string> = {
   illustrations: 'the Illustrations library',
 };
 
-/** Answers written straight to the reply (`@Res()`): pictures and files, the Figma plugin's own (paged) answers. */
-const STRAIGHT_TO_REPLY = /^(inspirations (screens|store|logos)\/|figma |inspirations\/admin |mcp|\.well-known)/;
+/**
+ * Answers written straight to the reply (`@Res()`): pictures and files, the Figma plugin's own (paged) answers, and
+ * the small page Google's Drive window lands on (Studio's connect-once).
+ */
+const STRAIGHT_TO_REPLY = /^(inspirations (screens|store|logos)\/|figma |inspirations\/admin |mcp|\.well-known|studio\/drive callback$)/;
 
 const MODULES = __dirname;
 function controllers(dir: string): string[] {

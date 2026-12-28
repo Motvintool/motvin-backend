@@ -38,6 +38,8 @@ COPY data/ ./data/
 # here, outside ./data, which every deploy rebuilds from git. Mount a persistent
 # volume at /app/state so they survive redeploys.
 ENV INSPIRATIONS_SETTINGS_FILE=/app/state/settings.json
+# Motvin Studio's Google Drive connections (encrypted refresh tokens), on the same volume.
+ENV STUDIO_DRIVE_FILE=/app/state/studio-drive.json
 
 # Expose port
 EXPOSE 5000
