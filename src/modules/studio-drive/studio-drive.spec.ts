@@ -92,6 +92,31 @@ describe('Studio Drive (connect once)', () => {
     expect(service.status('uid-2').connected).toBe(false);
   });
 
+  it('connecting again, or another Motvin account, never cancels a Google account still in use', async () => {
+    const { service, calls, answer } = setup(dir);
+    const connect = async (uid: string, email: string, refresh: string) => {
+      const state = new URL(service.start(uid, 'https://motvin.com').url).searchParams.get('state') ?? '';
+      answer({ access_token: 'a', refresh_token: refresh, id_token: idToken(email), scope: DRIVE });
+      expect((await service.finish({ code: 'c', state })).message.ok).toBe(true);
+    };
+    const revoked = () => calls.filter((c) => c.url.includes('/revoke')).map((c) => c.body.get('token'));
+    await connect('uid-1', 'me@example.com', 'r1');
+    await connect('uid-1', 'me@example.com', 'r2');
+    await connect('uid-2', 'me@example.com', 'r3');
+    await service.disconnect('uid-2');
+    expect(revoked()).toEqual([]);
+    await connect('uid-1', 'other@example.com', 'r4');
+    expect(revoked()).toEqual(['r2']);
+    await service.disconnect('uid-1');
+    expect(revoked()).toEqual(['r2', 'r4']);
+  });
+
+  it('says so when a company blocks Drive', async () => {
+    const { service } = setup(dir);
+    const state = new URL(service.start('uid-1', 'https://motvin.com').url).searchParams.get('state') ?? '';
+    expect((await service.finish({ error: 'admin_policy_enforced', state })).message.error).toContain('company');
+  });
+
   it('the result page only posts to the Studio page that asked, and escapes text', () => {
     const page = resultPage({ origin: 'https://motvin.com', message: { type: 'motvin-drive', ok: false, error: '<b>x</b>' } });
     expect(page).toContain('"https://motvin.com"');

@@ -109,20 +109,25 @@ export class StudioDriveService {
       return { origin: null, message: { type: 'motvin-drive', ok: false, error: 'This Google window ran out. Close it and press Connect again.' } };
     }
     const fail = (error: string): ConnectResult => ({ origin: state.origin as string, message: { type: 'motvin-drive', ok: false, error } });
+    if (/admin_policy|org_internal/.test(query.error ?? '')) return fail('Your company blocks Google Drive for other apps. Ask its admin, or connect a personal Google account.');
     if (query.error) return fail(query.error === 'access_denied' ? 'Google Drive was not connected.' : 'Google Drive could not be connected. Try again.');
     if (!query.code) return fail('Google Drive could not be connected. Try again.');
 
     const tokens = await this.google({ grant_type: 'authorization_code', code: query.code, redirect_uri: this.redirectUri });
     if (!tokens.access_token) return fail('Google Drive could not be connected. Try again.');
     if (!(tokens.scope ?? '').split(' ').includes(DRIVE_SCOPE)) {
-      void this.revoke(tokens.refresh_token ?? tokens.access_token);
+      const email = emailOf(tokens.id_token);
+      if (!email || !this.inUse(email)) void this.revoke(tokens.refresh_token ?? tokens.access_token);
       return fail('Google didn’t give access to Drive. Press Connect again, and tick the Google Drive box on Google’s screen.');
     }
     if (!tokens.refresh_token) return fail('Google did not let Motvin keep Drive connected. Press Connect again.');
     const email = emailOf(tokens.id_token) ?? 'Google account';
+    const before = this.store.get(state.uid);
     const previous = this.store.refreshToken(state.uid);
     this.store.set(state.uid, email, tokens.refresh_token);
-    if (previous && previous !== tokens.refresh_token) void this.revoke(previous); // a reconnect replaces the old grant
+    // Another Google account took its place: the old one's access ends. (Not for the same account connected again:
+    // Google cancels everything Motvin has there at once, the new connection too.)
+    if (previous && before && !this.inUse(before.email)) void this.revoke(previous);
     this.keys.set(state.uid, { value: tokens.access_token, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000, email });
     return { origin: state.origin, message: { type: 'motvin-drive', ok: true, email } };
   }
@@ -156,11 +161,18 @@ export class StudioDriveService {
 
   /** Disconnect: Google is told to cancel the access, and nothing is kept here. */
   async disconnect(uid: string): Promise<boolean> {
+    const email = this.store.get(uid)?.email;
     const refresh = this.store.refreshToken(uid);
     const had = this.forget(uid);
     if (had) this.logger.log('A Drive connection was disconnected by its owner');
-    if (refresh) await this.revoke(refresh);
+    // (Unless another Motvin account uses the same Google account: cancelling would disconnect that one as well.)
+    if (refresh && email && !this.inUse(email)) await this.revoke(refresh);
     return had;
+  }
+
+  /** Whether some Motvin account has this Google account connected now. */
+  private inUse(email: string): boolean {
+    return this.store.has(email);
   }
 
   private forget(uid: string): boolean {

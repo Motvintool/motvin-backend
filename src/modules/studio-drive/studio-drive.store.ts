@@ -39,6 +39,11 @@ export class DriveConnectionStore {
     return this.entries.get(uid);
   }
 
+  /** Whether any account has this Google account connected. */
+  has(email: string): boolean {
+    return [...this.entries.values()].some((e) => e.email === email);
+  }
+
   /** The stored refresh token in the clear, or null if it can't be read (another secret wrote it). */
   refreshToken(uid: string): string | null {
     const entry = this.entries.get(uid);
