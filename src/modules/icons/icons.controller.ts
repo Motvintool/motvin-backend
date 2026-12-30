@@ -125,6 +125,7 @@ export class IconsController {
     @Query('ids') ids?: string,
     @Query('limit') limit: number = 50,
     @Query('offset') offset: number = 0,
+    @Query('sort') sort?: string,
   ) {
     // Allow empty query for cross-collection browsing
     // if (!query) removed - empty query is now valid
@@ -137,6 +138,7 @@ export class IconsController {
       ids: ids?.split(','),
       limit: Math.min(limit, 200),
       offset,
+      sort,
     });
 
     return {
