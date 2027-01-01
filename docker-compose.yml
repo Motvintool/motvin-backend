@@ -22,6 +22,7 @@ services:
       - MCP_CONNECTIONS_FILE=/app/mcp-state/.mcp-connections.json
       - MCP_USAGE_FILE=/app/mcp-state/.mcp-usage.json
       - MCP_RATE_LIMIT_FILE=/app/mcp-state/.mcp-rate-limits.json
+      - STUDIO_DRIVE_FILE=/app/mcp-state/.studio-drive.json
       - CACHE_MAX_COLLECTIONS=50
       - CACHE_MAX_SIZE_MB=500
       - CACHE_COLLECTION_TTL_HOURS=1

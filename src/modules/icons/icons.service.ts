@@ -50,6 +50,8 @@ interface SearchOptions {
   style?: string;
   license?: string;
   ids?: string[];
+  /** Order over the whole result set: name-asc, name-desc or trending; anything else keeps the curated order. */
+  sort?: string;
   limit?: number;
   offset?: number;
 }
@@ -308,6 +310,19 @@ export class IconsService implements OnModuleInit {
           weightBand(a) - weightBand(b) ||
           b.relevance - a.relevance,
       );
+    }
+
+    // The sort menu's orders, over every hit rather than the page the client got (name within each weight band, so
+    // hairlines stay ahead of heavier light weights, as the client's own re-sort keeps them).
+    if (options.sort === 'name-asc' || options.sort === 'name-desc') {
+      const dir = options.sort === 'name-asc' ? 1 : -1;
+      results.sort((a, b) => weightBand(a) - weightBand(b) || dir * String(a.name).localeCompare(String(b.name)));
+    } else if (options.sort === 'trending') {
+      // The client's deterministic shuffle, keyed on the id, so the pages agree with each other.
+      const seed = (x: any) => Math.sin(String(x.id).length) * (1000 - (x.position ?? 0));
+      results = results.map((r, i) => ({ ...r, position: i }));
+      results.sort((a, b) => weightBand(a) - weightBand(b) || seed(b) - seed(a));
+      results = results.map(({ position: _p, ...r }) => r);
     }
 
     // Pagination
