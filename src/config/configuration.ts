@@ -75,8 +75,8 @@ export default () => ({
     redirectUri:
       process.env.STUDIO_DRIVE_REDIRECT_URI ||
       `${(process.env.MCP_ISSUER_URL || (isProduction ? 'https://api.motvin.com' : localApi)).replace(/\/+$/, '')}/api/studio/drive/callback`,
-    // Studio pages allowed to receive the Connect window's answer.
-    webOrigins: (process.env.STUDIO_DRIVE_WEB_ORIGINS || (isProduction ? 'https://motvin.com,https://www.motvin.com' : `${localWeb},http://localhost:3011`))
+    // Studio pages allowed to receive the Connect window's answer (on this computer Studio runs on 3002).
+    webOrigins: (process.env.STUDIO_DRIVE_WEB_ORIGINS || (isProduction ? 'https://motvin.com,https://www.motvin.com' : `${localWeb},http://localhost:3002,http://localhost:3011`))
       .split(',')
       .map((origin) => origin.trim().replace(/\/+$/, ''))
       .filter(Boolean),
