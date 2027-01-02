@@ -66,6 +66,35 @@ describe('Studio Drive (connect once)', () => {
     expect(again.calls[0].body.get('refresh_token')).toBe('r-secret');
   });
 
+  it('replaces a key Google refused, and says so when the connection is gone', async () => {
+    const { service, calls, answer } = setup(dir);
+    (service as unknown as { store: DriveConnectionStore }).store.set('uid-1', 'me@example.com', 'r1');
+    const now = jest.spyOn(Date, 'now');
+    try {
+      const start = 1_800_000_000_000;
+      now.mockReturnValue(start);
+      answer({ access_token: 'a1', expires_in: 3600 });
+      expect((await service.key('uid-1')).access_token).toBe('a1');
+
+      // Two tabs asking right after each other share one new key.
+      expect((await service.key('uid-1', true)).access_token).toBe('a1');
+      expect(calls).toHaveLength(1);
+
+      now.mockReturnValue(start + 60_000);
+      expect((await service.key('uid-1')).access_token).toBe('a1');
+      answer({ access_token: 'a2', expires_in: 3600 });
+      expect((await service.key('uid-1', true)).access_token).toBe('a2');
+      expect((await service.key('uid-1')).access_token).toBe('a2');
+
+      now.mockReturnValue(start + 120_000);
+      answer({ error: 'invalid_grant' });
+      await expect(service.key('uid-1', true)).rejects.toMatchObject({ status: 410 });
+      expect(service.status('uid-1').connected).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('refuses a tampered window answer and a missing Drive tick', async () => {
     const { service, answer } = setup(dir);
     expect((await service.finish({ code: 'c', state: 'forged' })).origin).toBeNull();
