@@ -9,6 +9,7 @@ import { resultPage, StudioDriveService } from './studio-drive.service';
  *   POST   /api/studio/drive/start     the Google address for the Connect window ({ origin, hint? })
  *   GET    /api/studio/drive/callback  where Google sends that window back; answers a page that tells Studio
  *   POST   /api/studio/drive/token     a fresh Drive key (about an hour), no Google window needed
+ *                                      ({ fresh: true } when Google refused the last one)
  *   DELETE /api/studio/drive           disconnect: Google cancels the access, nothing kept here
  *
  * All but the callback take the person's Firebase ID token (Authorization: Bearer). When the server has no Google
@@ -44,9 +45,9 @@ export class StudioDriveController {
 
   @Post('token')
   @HttpCode(200)
-  async token(@Req() request: FastifyRequest) {
+  async token(@Req() request: FastifyRequest, @Body() body?: { fresh?: boolean }) {
     const { uid } = await this.drive.person(bearer(request));
-    return { success: true, data: await this.drive.key(uid) };
+    return { success: true, data: await this.drive.key(uid, body?.fresh === true) };
   }
 
   @Delete()

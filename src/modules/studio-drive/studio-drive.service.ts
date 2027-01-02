@@ -14,6 +14,8 @@ const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const STATE_TTL = 15 * 60;
 /** Hand out a cached key while it has at least this long left. */
 const KEY_MARGIN_MS = 5 * 60_000;
+/** A key this new is given again even when a fresh one is asked for: two tabs asking together make one call to Google. */
+const KEY_NEW_MS = 20_000;
 
 type GoogleTokens = { access_token?: string; expires_in?: number; refresh_token?: string; id_token?: string; scope?: string; error?: string; error_description?: string };
 export type DriveKey = { access_token: string; expires_in: number; email: string };
@@ -40,7 +42,7 @@ export class StudioDriveService {
   private readonly webOrigins: string[];
   readonly store: DriveConnectionStore;
   /** Keys already fetched (uid → key), so a busy Studio doesn't ask Google every time. */
-  private readonly keys = new Map<string, { value: string; expiresAt: number; email: string }>();
+  private readonly keys = new Map<string, { value: string; expiresAt: number; email: string; madeAt: number }>();
   /** Calls Google; tests replace it. */
   fetch: typeof fetch = (input, init) => fetch(input, init);
 
@@ -128,16 +130,21 @@ export class StudioDriveService {
     // Another Google account took its place: the old one's access ends. (Not for the same account connected again:
     // Google cancels everything Motvin has there at once, the new connection too.)
     if (previous && before && !this.inUse(before.email)) void this.revoke(previous);
-    this.keys.set(state.uid, { value: tokens.access_token, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000, email });
+    this.keys.set(state.uid, { value: tokens.access_token, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000, email, madeAt: Date.now() });
     return { origin: state.origin, message: { type: 'motvin-drive', ok: true, email } };
   }
 
-  /** A Drive key good for a while yet; asks Google for a new one with the refresh token when needed. */
-  async key(uid: string): Promise<DriveKey> {
+  /**
+   * A Drive key good for a while yet; asks Google for a new one with the refresh token when needed. `fresh`: Google
+   * refused the last one (access cancelled early, say from another Motvin server), so the kept one is no use; if the
+   * connection itself is gone, Google says so now and the person is asked to connect again.
+   */
+  async key(uid: string, fresh = false): Promise<DriveKey> {
     const entry = this.store.get(uid);
     if (!entry) throw new HttpException('Google Drive is not connected', 404);
     const cached = this.keys.get(uid);
-    if (cached && cached.expiresAt - KEY_MARGIN_MS > Date.now() && cached.email === entry.email) {
+    const usable = cached && cached.expiresAt - KEY_MARGIN_MS > Date.now() && cached.email === entry.email;
+    if (usable && (!fresh || Date.now() - cached.madeAt < KEY_NEW_MS)) {
       return { access_token: cached.value, expires_in: Math.floor((cached.expiresAt - Date.now()) / 1000), email: entry.email };
     }
     const refresh = this.store.refreshToken(uid);
@@ -155,7 +162,7 @@ export class StudioDriveService {
     }
     if (!tokens.access_token) throw new HttpException('Google didn’t answer. Try again in a minute.', 502);
     const expiresAt = Date.now() + (tokens.expires_in ?? 3600) * 1000;
-    this.keys.set(uid, { value: tokens.access_token, expiresAt, email: entry.email });
+    this.keys.set(uid, { value: tokens.access_token, expiresAt, email: entry.email, madeAt: Date.now() });
     return { access_token: tokens.access_token, expires_in: tokens.expires_in ?? 3600, email: entry.email };
   }
 
